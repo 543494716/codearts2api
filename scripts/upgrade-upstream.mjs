@@ -7,14 +7,15 @@
  * 2. **hash 没变就直接跳过**（不装、不构建、不改文件、不提交）—— 这是最重要的一条，
  *    每天定时任务绝大多数时候都会走到这里；
  * 3. 有更新则：改 `package.json` → `pnpm install` → `pnpm run build` → 跑测试 →
- *    把上游这一段的 **commit 标题**写进 `CHANGELOG.md` → `git commit`；
+ *    `git commit`（上游本段的 commit 标题写进 commit message）。对外变更记录由
+ *    GitHub Releases 承载（release-tag 工作流按 tag 自动生成），不再维护 CHANGELOG.md；
  * 4. 任何一步失败都**非零退出**，把日志留在 stderr 里（GitHub Actions 会因此发失败通知）。
  *
- * ## 为什么 CHANGELOG 只写标题
+ * ## 为什么 commit message 只放标题
  *
- * 上游每个 commit 的正文动辄几百行（实测有上千行的），自动抄进来只会把 CHANGELOG
- * 变成流水账。**标题**才是有信息量的那一行（`feat(x): 新增 …` / `fix(y): 修 …`），
- * 也正好够回答「这次上游改了什么」。
+ * 上游每个 commit 的正文动辄几百行（实测有上千行的），自动抄进来只会变成流水账。
+ * **标题**才是有信息量的那一行（`feat(x): 新增 …` / `fix(y): 修 …`），正好回答
+ * 「这次上游改了什么」。这些标题写进自动升级 commit 的 message body。
  *
  * ## 用法
  *
@@ -368,19 +369,28 @@ packageJson.dependencies[DEP_NAME] = newSpec
 writeFileSync(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, "utf8")
 log(`已更新 package.json：${newSpec}`)
 
-// pnpm 的 allowBuilds 里 dsh-providers-hub 的 key 是**带 commit 的精确 codeload URL**，
-// 换 commit 后必须同步改写，否则新 commit 的 prepare 会被 pnpm 拒绝执行（默认拦构建脚本）。
-{
-  const workspaceYaml = readFileSync(workspaceYamlPath, "utf8")
-  const updatedWorkspaceYaml = workspaceYaml.replace(
-    /(dsh-providers-hub@https:\/\/codeload\.github\.com\/iJetLi\/dsh-providers-hub\/tar\.gz\/)[0-9a-f]{40}/,
-    `$1${latestHash}`,
-  )
-  if (updatedWorkspaceYaml !== workspaceYaml) {
-    writeFileSync(workspaceYamlPath, updatedWorkspaceYaml, "utf8")
-    log(`已同步 pnpm-workspace.yaml 的 allowBuilds commit → ${latestHash}`)
-  }
+// pnpm 的 allowBuilds 只认**带 commit 的精确 codeload URL**（按包名或 `@*` 都会被拒）。
+// 升级时锁定 commit 会从旧变新：若只写新 commit，pnpm 在「旧 → 新」过渡中仍会把旧条目
+// 判成「未允许构建」，报 ERR_PNPM_IGNORED_BUILDS。因此**过渡期同时允许旧 + 新两个 commit**，
+// 安装成功后再收敛为只保留新 commit（见下面 lock 核对之后的 writeAllowBuilds([latestHash])）。
+function writeAllowBuilds(hashes) {
+  const text = readFileSync(workspaceYamlPath, "utf8")
+  const block = [
+    "allowBuilds:",
+    ...[...new Set(hashes)].map(
+      (h) => `  'dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/${h}': true`,
+    ),
+    // esbuild 是 vite-plus / vitest / @vitejs/plugin-react 的传递依赖，需保留放行，
+    // 否则 pnpm install 报 ERR_PNPM_IGNORED_BUILDS。重建 allowBuilds 时不能丢。
+    "  esbuild: true",
+  ].join("\n")
+  const re = /^allowBuilds:\n(?:[ \t]+.*\n?)*/m
+  const next = re.test(text) ? text.replace(re, `${block}\n`) : `${text}${text.endsWith("\n") ? "" : "\n"}${block}\n`
+  writeFileSync(workspaceYamlPath, next, "utf8")
 }
+
+writeAllowBuilds([currentHash, latestHash])
+log(`已写 pnpm-workspace.yaml 的 allowBuilds（过渡：${currentHash.slice(0, 7)} + ${latestHash.slice(0, 7)}）`)
 
 try {
   log("pnpm install（会 clone 上游并按上游 pnpm-lock 现场编译 lib/，可能要几分钟）…")
@@ -430,6 +440,10 @@ try {
   log("pnpm-lock.yaml 已包含新 commit ✓")
 }
 
+// 安装已成功：把 allowBuilds 从「旧+新」收敛为只保留新 commit，避免条目累积。
+writeAllowBuilds([latestHash])
+log(`已把 pnpm-workspace.yaml 的 allowBuilds 收敛为 ${latestHash.slice(0, 7)}`)
+
 // ⚠️ **基础包整族同版本自检**：装完立刻验，不等到运行时才露馅。
 //
 //    上一步的 ERESOLVE 是「打架到装不上」，这里防的是「没打架、但装了两套」：
@@ -468,11 +482,10 @@ try {
 
 // ── ⑥ 测试与规范 ──
 //
-// ⚠️ 这里**不跑 `format:check`**：自动升级只要 lint + test 通过即可。
-//    格式化是开发者本地的事，不该成为升级流水线的硬门槛 —— README/CHANGELOG
-//    的排版差异会把每次自动升级都卡红。第 ⑦ 步仍会对刚生成的 CHANGELOG
-//    单独 `prettier --write`，但不做全仓校验。
+// ⚠️ 这里**不跑 `format:check`**：自动升级只要 类型检查 + lint + test 通过即可。
+//    格式化是开发者本地的事，不该成为升级流水线的硬门槛。
 for (const [label, command, commandArgs] of [
+  ["pnpm run typecheck", "pnpm", ["run", "typecheck"]],
   ["pnpm test", "pnpm", ["test"]],
   ["pnpm run lint", "pnpm", ["run", "lint"]],
 ]) {
@@ -485,7 +498,7 @@ for (const [label, command, commandArgs] of [
   }
 }
 
-// ── ⑦ 把上游这一段的 commit 标题写进 CHANGELOG ──
+// ── ⑦ 取上游这一段的 commit 标题（写进自动升级 commit 的 message）──
 
 /**
  * 取上游 `old..new` 之间的 commit 标题（**只要标题，不要正文**）。
@@ -516,7 +529,7 @@ function upstreamCommitTitles(from, to) {
         // ⚠️ `--no-merges` 只能滤掉**有两个 parent** 的 merge commit。上游的 PR 是
         //    **squash merge**（压成一个 commit、只有一个 parent），标题形如
         //    `Merge PR !119 (!119 feat/xxx) into pr131-merge` —— 那种是 PR 的**元信息**，
-        //    不是一次真实的改动，记进 CHANGELOG 只会是噪音，按标题过滤掉。
+        //    不是一次真实的改动，记进变更记录只会是噪音，按标题过滤掉。
         .filter((title) => !/^Merge PR !\d+/i.test(title))
     )
   } catch (error) {
@@ -532,77 +545,6 @@ function upstreamCommitTitles(from, to) {
 const titles = upstreamCommitTitles(currentHash, latestHash)
 log(`上游本段共 ${titles.length} 个 commit（不含 merge）`)
 
-/**
- * 把标题里的 HTML 敏感字符转义掉，免得破坏 CHANGELOG 的上下文。
- *
- * 只转义 `<` / `>` / `&`：标题里出现的 `&`、`<`、`>` 在 Markdown 正文里会被
- * 当成 HTML 标签解析，转成实体最省事。**反引号不用管** —— 标题写在正文里
- * （不是 `<summary>`），那里反引号照常渲染成行内代码。
- */
-function escapeHtml(text) {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-}
-
-/** 北京时间（UTC+8）的日期，上游升级记录按本地日历记。 */
-function beijingDate() {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date())
-}
-
-const changelogPath = join(root, "CHANGELOG.md")
-const changelog = readFileSync(changelogPath, "utf8")
-const today = beijingDate()
-
-const titleList = titles.length
-  ? titles.map((title) => `- ${escapeHtml(title)}`).join("\n")
-  : "- （未取到上游 commit 标题，请人工查阅上游仓库）"
-
-const entry = [
-  "<details open>",
-  `<summary><b>${today} · 上游升级 <code>${latestHash.slice(0, 7)}</code>（自动升级）</b></summary>`,
-  "",
-  "## 上游升级",
-  "",
-  `依赖从 \`${currentHash}\` 更新到 \`${latestHash}\`。`,
-  "",
-  "### 上游改动",
-  "",
-  titleList,
-  "",
-  "</details>",
-  "",
-  "",
-].join("\n")
-
-// 插到文件顶部：第一个 `<details` 之前（`<details open>` 归上一条）。
-const marker = "<details"
-const index = changelog.indexOf(marker)
-if (index === -1) {
-  fail("CHANGELOG.md 里找不到 <details> 标记，无法插入新条目")
-  process.exit(1)
-}
-
-// 新条目自己带 `open`，旧的**去掉** `open`（只有最新一条默认展开）。
-const head = changelog.slice(0, index)
-const tail = changelog.slice(index).replace("<details open>", "<details>")
-writeFileSync(changelogPath, `${head}${entry}${tail}`, "utf8")
-log("已写入 CHANGELOG.md")
-
-// ⚠️ 自动格式化刚写进去的 CHANGELOG —— 否则它的格式（行宽、列表缩进）多半与
-//    Prettier 的约定不一致，下次 `pnpm run format:check` 就会红。
-//    只格式化这一个文件，不碰仓库里其它文件（那会把「本来没动过」的文件也重写）。
-try {
-  log("格式化 CHANGELOG.md …")
-  run("pnpm", ["exec", "prettier", "--write", "CHANGELOG.md"], { stdio: ["ignore", "inherit", "inherit"] })
-} catch (error) {
-  fail("格式化 CHANGELOG.md 失败", error)
-  process.exit(1)
-}
-
 // ── ⑧ 提交 ──
 
 if (noCommit) {
@@ -611,7 +553,7 @@ if (noCommit) {
 }
 
 try {
-  run("git", ["add", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "CHANGELOG.md"], {
+  run("git", ["add", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"], {
     stdio: ["ignore", "inherit", "inherit"],
   })
   const message = [

@@ -1,0 +1,180 @@
+/**
+ * /admin 外壳（React Router 显式路由，basename=/admin）。
+ * 全局状态用 zustand（store/theme），横切逻辑抽成 hooks；路由表见 ./routes.tsx。
+ */
+import clsx from "clsx"
+import { Suspense, useEffect, useRef, useState } from "react"
+import { Link, NavLink, useLocation, useRoutes } from "react-router-dom"
+
+import { routes } from "./routes"
+
+import { useAdminAuthVisible } from "./hooks/useAdminAuthVisible"
+import { useMeasureGutter } from "./hooks/useMeasureGutter"
+import { OAuthRelayFix } from "./components/OAuthRelayFix"
+import { logout } from "./api/auth"
+import { THEMES, useThemeStore } from "./store/theme"
+
+type ViewId = "overview" | "channels" | "callers"
+
+const NAV: { id: ViewId; label: string; title: string }[] = [
+  { id: "overview", label: "总览", title: "网关状态、今日用量、趋势、渠道余额、积分收支、模型分布、自动签到" },
+  { id: "channels", label: "渠道管理", title: "各渠道账号、聚合路由、网关、备份与恢复、网络与代理" },
+  { id: "callers", label: "调用方", title: "分组白名单、分发 Key、按 Key / 模型的用量与调用记录" },
+]
+
+export default function App() {
+  const location = useLocation()
+  const routeEl = useRoutes(routes)
+  const { theme, setTheme } = useThemeStore()
+  const showLogout = useAdminAuthVisible()
+  useMeasureGutter()
+
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const themeWrapRef = useRef<HTMLSpanElement | null>(null)
+  const actionsRef = useRef<HTMLDivElement | null>(null)
+  const moreRef = useRef<HTMLButtonElement | null>(null)
+
+  const seg = location.pathname.replace(/^\//, "").split("/")[0]
+  const view = NAV.find((item) => item.id === seg)?.id ?? "overview"
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-c2a-view", view)
+    const label = NAV.find((n) => n.id === view)?.label
+    document.title = (label ? label + " · " : "") + "codearts2api"
+    setMenuOpen(false)
+    setMobileMenuOpen(false)
+  }, [view, location.pathname])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDown = (event: MouseEvent) => {
+      if (themeWrapRef.current && !themeWrapRef.current.contains(event.target as Node)) setMenuOpen(false)
+    }
+    document.addEventListener("mousedown", onDown, true)
+    return () => document.removeEventListener("mousedown", onDown, true)
+  }, [menuOpen])
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (actionsRef.current?.contains(target) || moreRef.current?.contains(target)) return
+      setMobileMenuOpen(false)
+      setMenuOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      setMobileMenuOpen(false)
+      setMenuOpen(false)
+      moreRef.current?.focus()
+    }
+    document.addEventListener("mousedown", onDown, true)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("mousedown", onDown, true)
+      document.removeEventListener("keydown", onKey)
+    }
+  }, [mobileMenuOpen])
+
+  const themeMeta = THEMES.find((item) => item.id === theme) ?? THEMES[0]
+
+  return (
+    <div className="c2a-app">
+      <header className="c2a-topbar">
+        <div className="c2a-topbar-inner">
+          <Link className="c2a-brand" to="/overview" aria-label="codearts2api 总览">
+            <span className="c2a-brand-mark" aria-hidden="true"></span>
+            <span className="c2a-brand-text">codearts2api</span>
+          </Link>
+          <nav className="c2a-nav" id="c2a-nav" aria-label="主导航">
+            {NAV.map((item) => (
+              <NavLink key={item.id} className="c2a-nav-item" data-nav={item.id} title={item.title} to={"/" + item.id}>
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+          <button
+            ref={moreRef}
+            type="button"
+            className="c2a-btn c2a-icon-btn c2a-more-btn"
+            aria-label="更多操作"
+            aria-controls="c2a-actions"
+            aria-expanded={mobileMenuOpen ? "true" : "false"}
+            onClick={() => {
+              setMobileMenuOpen((value) => !value)
+              setMenuOpen(false)
+            }}
+          >
+            ⋯
+          </button>
+          <div
+            ref={actionsRef}
+            className={clsx("c2a-actions", mobileMenuOpen && "c2a-actions--open")}
+            id="c2a-actions"
+            aria-label="后台操作"
+          >
+            <OAuthRelayFix />
+            <span ref={themeWrapRef} className="c2a-inline-flex">
+              <button
+                type="button"
+                className="c2a-btn c2a-icon-btn"
+                id="c2a-theme"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen ? "true" : "false"}
+                aria-label="切换主题"
+                title={"主题：" + themeMeta.label}
+                onClick={() => setMenuOpen((value) => !value)}
+              >
+                {themeMeta.icon}
+              </button>
+              {menuOpen ? (
+                <div className="c2a-menu" role="menu">
+                  {THEMES.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="c2a-menu-item"
+                      role="menuitemradio"
+                      aria-checked={item.id === theme ? "true" : "false"}
+                      onClick={() => {
+                        setTheme(item.id)
+                        setMenuOpen(false)
+                      }}
+                    >
+                      {item.icon + "  " + item.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </span>
+            {showLogout ? (
+              <button
+                type="button"
+                className="c2a-btn c2a-btn--ghost"
+                id="c2a-logout"
+                title="退出管理后台"
+                onClick={async () => {
+                  await logout()
+                  window.location.assign("/admin/login")
+                }}
+              >
+                退出
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </header>
+      <main className="c2a-main">
+        <Suspense fallback={<div className="c2a-suspense">加载中…</div>}>{routeEl}</Suspense>
+      </main>
+      <nav className="c2a-bottom-nav" aria-label="底部导航">
+        {NAV.map((item) => (
+          <NavLink key={item.id} className="c2a-bottom-nav-item" to={"/" + item.id}>
+            {item.label}
+          </NavLink>
+        ))}
+      </nav>
+    </div>
+  )
+}
