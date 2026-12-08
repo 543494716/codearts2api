@@ -38,16 +38,48 @@ function proxyGatewayEnabled(): Promise<boolean> {
   return proxyGatewayPromise
 }
 
-/** 包一层：网关开启且上游未给 publicUrl 时，补成 `location.origin + /v1`。 */
+import { recordAccountOrder, recordCreditsResult } from "./credits-stale"
+
+/**
+ * 包一层：网关开启且上游未给 publicUrl 时，补成对外可用的 `/v1` 地址；同步记录积分失败回退标记。
+ *
+ * ⚠️ 补地址时必须优先用**插件网关的真实监听端口**（`address.port`），
+ * 不能用 `window.location.origin`：管理界面跑在 `PORT`（默认 8080）上，
+ * 而插件网关默认监听 8326 —— 直接拼 origin 会让弹窗显示
+ * `http://127.0.0.1:8080/v1`，那个地址上并没有 `/v1`，抄走必然连不上。
+ *
+ * 远端地址（`publicUrl`）的取值顺序：
+ *   1. 上游已给 publicUrl → 原样用（用户显式配置过反代/域名）；
+ *   2. 反向代理模式（PROXY_GATEWAY=1）→ 仍用 origin，因为此时本站点**确实**
+ *      把 `/v1/*` 反代到了插件网关（见 server.ts 的 gateway controller）；
+ *   3. 否则 → 用 `address.host:address.port`，那才是网关真正在听的地方。
+ */
 export async function hostRpcCall(method: string, payload?: unknown, signal?: AbortSignal): Promise<any> {
   const value: any = await rpcCall(method, payload, signal)
+  const provider =
+    payload !== null && typeof payload === "object" && typeof (payload as any).provider === "string"
+      ? (payload as any).provider
+      : ""
+  if (provider && method === "account.list" && Array.isArray(value?.accounts)) {
+    recordAccountOrder(provider, value.accounts)
+  } else if (provider && method === "credits.balances" && Array.isArray(value?.accounts)) {
+    recordCreditsResult(provider, value.accounts)
+  }
   if (
     method === "gateway.getEnabled" &&
     value !== null &&
     typeof value === "object" &&
-    !(typeof value.publicUrl === "string" && value.publicUrl.trim() !== "") &&
-    (await proxyGatewayEnabled())
+    !(typeof value.publicUrl === "string" && value.publicUrl.trim() !== "")
   ) {
+    if (await proxyGatewayEnabled()) return { ...value, publicUrl: `${window.location.origin}/v1` }
+    const port = value?.address?.port
+    if (typeof port === "number" && Number.isFinite(port) && port > 0) {
+      const rawHost = typeof value.address.host === "string" ? value.address.host.trim() : ""
+      // 0.0.0.0 / :: 不是可连接的地址，本机抄走要用回环。
+      const wildcard = rawHost === "" || rawHost === "0.0.0.0" || rawHost === "::" || rawHost === "[::]"
+      const host = wildcard ? "127.0.0.1" : rawHost
+      return { ...value, publicUrl: `http://${host}:${port}/v1` }
+    }
     return { ...value, publicUrl: `${window.location.origin}/v1` }
   }
   return value
