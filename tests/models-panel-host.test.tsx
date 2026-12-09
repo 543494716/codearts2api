@@ -48,13 +48,16 @@ test("Tab 与面板语义匹配，并支持方向键切换", async () => {
   assert.equal(document.activeElement, models)
 })
 
-for (const [provider, sectionClass] of [
-  ["codearts", "dim-jh-accountSection"],
-  ["aggregate", "dim-jh-aggPanel"],
+// 聚合渠道与普通渠道的 Tab 文案不同（见 web/pages/channels/ModelsPanelHost.tsx 的
+// DEFAULT_TABS / AGGREGATE_TABS）：聚合是「轮换配置 / 模型开关」，其余是「账号管理 / 可用模型」。
+// 两套文案都要覆盖，否则测试只能验证其中一种渠道形态。
+for (const [provider, sectionClass, accountTabLabel, modelsTabLabel] of [
+  ["codearts", "dim-jh-accountSection", "账号管理", "可用模型"],
+  ["aggregate", "dim-jh-aggPanel", "轮换配置", "模型开关"],
 ]) {
   test(`${provider}：模型搜索期间隐藏渠道设置，返回时恢复`, async () => {
     const section = setup(provider, sectionClass)
-    fireEvent.click(await screen.findByRole("tab", { name: "可用模型" }))
+    fireEvent.click(await screen.findByRole("tab", { name: modelsTabLabel }))
     await waitFor(() => assert.equal(section.style.display, "none"))
     await screen.findByRole("switch", { name: "kimi 是否启用" })
 
@@ -66,7 +69,7 @@ for (const [provider, sectionClass] of [
     await screen.findByText("没有匹配的模型")
     assert.equal(section.style.display, "none")
 
-    fireEvent.click(screen.getByRole("tab", { name: "账号管理" }))
+    fireEvent.click(screen.getByRole("tab", { name: accountTabLabel }))
     await waitFor(() => assert.equal(section.style.display, ""))
     assert.equal(document.querySelector<HTMLElement>("[data-c2a-models]")!.style.display, "none")
   })
