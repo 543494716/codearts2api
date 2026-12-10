@@ -411,6 +411,14 @@ try {
 } catch (error) {
   restoreManifests()
   fail("pnpm install 失败（上游仓库拉取或编译出错？）", error)
+  // ⚠️ 补丁失效是升级后最常见的失败：`patches/` 里的补丁按**旧上游源码**的上下文
+  //    生成，上游一改同一个文件，patch 就套不上去（报 FAILED / 找不到 hunk）。
+  //    正确做法不是硬改补丁，而是先确认上游是否已经把该 bug 修掉。
+  log(
+    "若报错是 patch 应用失败（patchedDependencies / FAILED hunk）：上游改动了被补丁的文件。" +
+      "先删掉 pnpm-workspace.yaml 的 patchedDependencies 与 patches/ 里的补丁，装一份干净上游，" +
+      "确认问题（见 AGENTS.md「上游补丁」）是否仍然存在；仍在才用 pnpm patch 重打。",
+  )
   // ⚠️ 把「基础包版本打架」这个最常见的原因**当场摊开**，别让人对着 ERESOLVE 的一坨
   //    依赖树猜。判定见上面 BASE_PACKAGE_PREFIX 的注释：上游放宽 peer 范围后，npm
   //    会自动装「范围内最新」的那一版，与本仓库钉住的版本对不上。
@@ -553,7 +561,9 @@ if (noCommit) {
 }
 
 try {
-  run("git", ["add", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"], {
+  // `patches/` 一起提交：`pnpm-lock.yaml` 的 patchedDependencies 指向里面的补丁文件，
+  // 少了它 CI 上 `pnpm install --frozen-lockfile` 直接报错（见 AGENTS.md「上游补丁」）。
+  run("git", ["add", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches"], {
     stdio: ["ignore", "inherit", "inherit"],
   })
   const message = [

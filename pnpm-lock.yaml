@@ -7,6 +7,11 @@ settings:
 overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@1.6.0
 
+patchedDependencies:
+  dsh-providers-hub@0.2.2-rc.5:
+    hash: 5cfd8647bda25421ef8204748b1390c77f6c77c67cb8fd52859f33c680ad907e
+    path: patches/dsh-providers-hub@0.2.2-rc.5.patch
+
 importers:
 
   .:
@@ -37,7 +42,7 @@ importers:
         version: 1.4.7
       dsh-providers-hub:
         specifier: git+https://github.com/iJetLi/dsh-providers-hub.git#ea74ef34f1483a911547955be9b32245cd88772f
-        version: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/ea74ef34f1483a911547955be9b32245cd88772f(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0)
+        version: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/ea74ef34f1483a911547955be9b32245cd88772f(patch_hash=5cfd8647bda25421ef8204748b1390c77f6c77c67cb8fd52859f33c680ad907e)(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0)
       express:
         specifier: ^5.3.0
         version: 5.3.0
@@ -3308,7 +3313,7 @@ snapshots:
 
   dom-accessibility-api@0.5.16: {}
 
-  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/ea74ef34f1483a911547955be9b32245cd88772f(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0):
+  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/ea74ef34f1483a911547955be9b32245cd88772f(patch_hash=5cfd8647bda25421ef8204748b1390c77f6c77c67cb8fd52859f33c680ad907e)(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0):
     dependencies:
       '@deepseek-ai/cordis': 4.1.0
       '@deepseek-ai/cosmokit': 1.9.0

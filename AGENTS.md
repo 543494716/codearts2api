@@ -19,6 +19,9 @@
 - 未经明确指示，**不要** `git commit` / `git push`。
 - 本项目是**薄胶水**：不复制上游业务逻辑、不 fork 上游。遇到「上游怎么做的」先看上游，
   本项目只负责把宿主环境就位与对外接口。
+- **唯一例外是 `patches/`**（`pnpm patch` 产出的上游补丁，共 1 个，见
+  [上游补丁](#上游补丁只此一处偏离源码)）：只在「上游 bug 会让 OpenAI 兼容接口产出坏数据」时打，
+  必须写清成因与移除条件；**升级上游前先确认补丁是否仍然必要**。
 
 ## 架构
 
@@ -675,6 +678,29 @@ pnpm run build && pnpm test
 ```bash
 node -e "console.log(require('./package.json').dependencies['dsh-providers-hub'])"
 ```
+
+## 上游补丁（只此一处偏离源码）
+
+除 `patches/` 外，本仓库对上游**零改动**。目前只有一个补丁，登记在
+`pnpm-workspace.yaml` 的 `patchedDependencies`（`pnpm patch` 产出，`pnpm install` 自动应用）。
+
+`patches/dsh-providers-hub@0.2.2-rc.5.patch` —— 修 `lib/openai-gateway/stream.js` 的**首帧判据**：
+
+- **症状**：OpenAI 兼容客户端（CodeBuddy 等）报
+  `Tool <name> does not exist in the current tool set`，名字形如 `BashBashBashBashBash`。
+- **成因**：上游用 `sentArguments.length === 0` 判断「这条工具调用还没发过首帧」。但首帧的
+  `arguments` 常是**空串**（名字先到、参数分片后到，codearts 链路常态），于是该判据在**后续每一帧**
+  仍成立 ⇒ 每帧都重复下发 `id` + `function.name`。客户端按 OpenAI 规范做
+  `name += delta.name` 增量拼接，名字被拼成 `Bash` × N 次，工具表里自然没有它。
+  `block-end` 的补发分支有同一处判据问题（首帧空参时也会多带一次 `name`）。
+- **修法**：给每条 tool 调用加独立的 `announced` 标志，首帧判据改成 `tool.announced !== true`，
+  发帧后置 `true`；`block-end` 补发时若首帧已发则**只补参数**，不再带 `id` / `name`。
+- **何时可以删**：上游自行修掉该判据后（判据不再依赖 `sentArguments.length`），
+  删掉 `patches/`、`pnpm-workspace.yaml` 的 `patchedDependencies` 与本节，再 `pnpm install`。
+  **升级上游 commit 后必须先验证**：补丁上下文会漂移，`pnpm install` 时若报 patch 应用失败，
+  说明上游已改动该文件 —— 此时先删补丁装干净的上游，确认问题是否仍在，确实仍在才重打。
+- **验证是否生效**：`node --check node_modules/dsh-providers-hub/lib/openai-gateway/stream.js`
+  且该文件里能搜到 `tool.announced !== true`。
 
 ## 依赖划分（前端全部打进 dist）
 

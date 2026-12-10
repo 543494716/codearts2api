@@ -24,3 +24,14 @@ overrides:
 # 关闭 pnpm 11「新包冷却期」：否则 `vp build/check` 触发的 pnpm install 自检会被
 # 上游刚发布的基础包（dsh-*）卡住。放到项目配置里，免去每次手动带环境变量。
 minimumReleaseAge: 0
+
+# 上游补丁：**唯一**允许偏离上游源码的地方（`patches/`，由 `pnpm patch` 产出）。
+# 当前补丁修 `lib/openai-gateway/stream.js` 的「首帧」判据：上游用「参数字符数为 0」
+# 判断首帧，而首帧参数常为空串 ⇒ 后续每帧都重发 `id` + `function.name` ⇒ OpenAI 兼容
+# 客户端 `name += delta.name` 拼出 `BashBashBash…`，工具表里没有该名字
+# （`does not exist in the current tool set`）。
+# ⚠️ 升级上游 commit 后先跑 `pnpm install`：若报 patch 应用失败（上下文漂移），说明上游
+#    改动了该文件 —— 先删掉本段与 `patches/`、装一份干净上游，确认问题仍在才重打补丁。
+#    删补丁的条件与完整说明见 AGENTS.md「上游补丁」。
+patchedDependencies:
+  dsh-providers-hub@0.2.2-rc.5: patches/dsh-providers-hub@0.2.2-rc.5.patch

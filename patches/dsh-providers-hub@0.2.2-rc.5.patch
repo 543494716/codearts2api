@@ -1,0 +1,83 @@
+diff --git a/lib/openai-gateway/stream.js b/lib/openai-gateway/stream.js
+index 79618a17cab6f295b68982b516f0be2b44cce3e5..5059e564061549ca9e1acabaf7b5a950722cce55 100644
+--- a/lib/openai-gateway/stream.js
++++ b/lib/openai-gateway/stream.js
+@@ -124,6 +124,10 @@ function consumeChunk(state, chunk) {
+                     id: String(chunk.id),
+                     arguments: '',
+                     sentArguments: '',
++                    // ★ 「首帧已发」的**独立**标志：不能用 `sentArguments.length === 0` 代替
++                    //   （首帧的 `arguments` 常是空串 ⇒ 该判据在后续每一帧仍成立 ⇒ 重复下发
++                    //   `id` / `function.name` ⇒ 客户端 `name += delta.name` 拼成 `BashBash…`）。
++                    announced: false,
+                     closed: false,
+                 };
+                 state.tools.set(chunk.index, tool);
+@@ -194,10 +198,18 @@ function consumeChunk(state, chunk) {
+              * 后续增量帧只应带 `index` + `function.arguments`（官方 SDK 的
+              * `ChoiceDeltaToolCall.id` 本就是 Optional）。
+              */
+-            const isFirstFrame = tool.sentArguments.length === 0;
++            /**
++             * ⚠️ **判据是「这条调用还没发过首帧」，不是「参数字符数为 0」**。
++             *
++             * 首帧的 `arguments` 常是空串（名字先到、参数分片后到 —— codearts 链路的
++             * 常态），此时 `sentArguments` 仍是 `''`，若以此为判据，后续**每一帧**
++             * 都会被当成首帧 ⇒ 重复下发 `id` + `function.name`。
++             */
++            const isFirstFrame = tool.announced !== true;
+             // 首帧把**已累积**的参数一次带出（此前一帧都没发过）；之后发增量。
+             const payload = isFirstFrame ? tool.arguments : chunk.argumentsDelta;
+             tool.sentArguments += payload;
++            tool.announced = true;
+             return {
+                 delta: {
+                     tool_calls: [{
+@@ -310,6 +322,8 @@ function consumeChunk(state, chunk) {
+                     arguments: block.arguments,
+                     sentArguments: authoritative,
+                     argumentsOverride: block.arguments,
++                    // 这一帧本身就带着 `id` + `function.name` ⇒ 已用掉「首帧」额度。
++                    announced: true,
+                     closed: true,
+                 };
+                 if (hasUsableToolName(block.name))
+@@ -379,6 +393,15 @@ function consumeChunk(state, chunk) {
+              * 仍然攒出 `arguments: ''` ⇒ `JSON.parse('')` 抛错，issue #134 现象 1
+              * 在「有 delta 但参数为空」这条路径上**没修好**。
+              */
++            /**
++             * ⚠️ 判据是「**客户端一个参数字符都没收到过**」（`sentArguments === ''`），
++             * 但**补发帧的形态取决于首帧是否已发**：
++             *
++             * - 首帧还没发（`announced !== true`）⇒ 补发**完整**一帧（含 `id` + `name`）；
++             * - 首帧已发（名字先到、参数为空）⇒ **只补参数**，再带一次 `id` / `name`
++             *   会被客户端 `name += delta.name` 拼成 `BashBash…`（GitHub #226 的另一条路径，
++             *   首帧空参时必现）。
++             */
+             if (hasUsableToolName(tool.name) && tool.sentArguments.length === 0) {
+                 tool.openAiIndex ??= state.nextToolIndex++;
+                 /**
+@@ -394,13 +417,19 @@ function consumeChunk(state, chunk) {
+                     ? block.arguments
+                     : normalizeToolArguments(block.arguments);
+                 tool.sentArguments = authoritative;
++                // 首帧是否已经发过（名字先到、参数为空的那条路径）决定这一帧的形态。
++                const alreadyAnnounced = tool.announced === true;
++                tool.announced = true;
+                 return {
+                     delta: {
+                         tool_calls: [{
+                                 index: tool.openAiIndex,
+-                                id: tool.id,
+-                                type: 'function',
+-                                function: { name: tool.name, arguments: authoritative },
++                                // ⚠️ 首帧已发时**只能补参数**：再带 `id` / `name`
++                                //    会被客户端 `name += delta.name` 拼成 `BashBash…`。
++                                ...alreadyAnnounced ? {} : { id: tool.id, type: 'function' },
++                                function: alreadyAnnounced
++                                    ? { arguments: authoritative }
++                                    : { name: tool.name, arguments: authoritative },
+                             }],
+                     },
+                 };
