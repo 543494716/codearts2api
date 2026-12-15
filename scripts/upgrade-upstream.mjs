@@ -475,6 +475,66 @@ log(`已把 pnpm-workspace.yaml 的 allowBuilds 收敛为 ${latestHash.slice(0, 
   }
 }
 
+// ⚠️ **上游补丁自检**：装完立刻验补丁是否真的应用上了，不等到线上拼出 `BashBash…`。
+//
+//    `patchedDependencies` 的 key 是 `dsh-providers-hub@<version>`，pnpm 按**精确版本**
+//    匹配。上游一旦改 `package.json` 的 `version`（0.2.2-rc.5 → 0.3.0-rc.2 这种），
+//    这个 key 就失配 ⇒ **补丁静默不应用、install 也不报错** ⇒ 工具名重复的 bug 悄悄
+//    复发（客户侧表现为 `Tool BashBashBash… does not exist in the current tool set`）。
+//
+//    这是升级流程里**唯一会静默失败**的一步，所以必须当硬闸门验：
+//    ① 上游实际版本与 `patchedDependencies` 的 key 是否一致；
+//    ② 被补丁的文件里是否真能找到补丁特征串。
+{
+  const workspaceText = readFileSync(workspaceYamlPath, "utf8")
+  const inst = /patchedDependencies:\n((?:[ \t]+.*\n?)*)/.exec(workspaceText)
+  const entry = inst ? /^\s+dsh-providers-hub@([^:\s]+):/m.exec(inst[1]) : null
+  if (entry) {
+    const patchVersion = entry[1]
+    // 读实际装进来的上游版本（node_modules 里的 package.json 才是真值）。
+    let installedVersion
+    try {
+      installedVersion = JSON.parse(
+        readFileSync(join(root, "node_modules", DEP_NAME, "package.json"), "utf8"),
+      ).version
+    } catch {
+      installedVersion = null
+    }
+    if (installedVersion && installedVersion !== patchVersion) {
+      fail(
+        `上游补丁的 key 与实际版本不一致 —— 补丁**不会**被应用（且 install 不报错）：\n` +
+          `  patchedDependencies key：dsh-providers-hub@${patchVersion}\n` +
+          `  实际安装的上游版本：${installedVersion}\n` +
+          "修法（三处必须同步）：\n" +
+          `  · pnpm-workspace.yaml 的 patchedDependencies 改成 dsh-providers-hub@${installedVersion}\n` +
+          `  · patches/ 里的补丁文件改名为 dsh-providers-hub@${installedVersion}.patch\n` +
+          "  · AGENTS.md「上游补丁」一节的标题同步改；然后重跑本脚本。",
+      )
+      process.exit(1)
+    }
+    // 补丁特征串：补丁把首帧判据换成了 `announced` 标志，用它当「已应用」的证据。
+    const patchedFile = join(root, "node_modules", DEP_NAME, "lib", "openai-gateway", "stream.js")
+    let patchedText = ""
+    try {
+      patchedText = readFileSync(patchedFile, "utf8")
+    } catch {
+      // 文件不存在由下面的判定统一报错。
+    }
+    if (!patchedText.includes("tool.announced !== true")) {
+      fail(
+        `上游补丁没有生效：${patchedFile} 里找不到 \`tool.announced !== true\`。\n` +
+          "这意味着工具名重复的 bug（`BashBashBash…` / does not exist in the current tool set）会复发。\n" +
+          "常见原因：\n" +
+          "  · 补丁 key 与上游版本不匹配（见上面一条）；\n" +
+          "  · 上游改动了该文件，补丁上下文漂移导致没套上。\n" +
+          "修法：按 AGENTS.md「上游补丁」重新确认问题是否仍在，仍在则用 pnpm patch 重打。",
+      )
+      process.exit(1)
+    }
+    log(`上游补丁已应用 ✓（dsh-providers-hub@${patchVersion}，首帧判据含 announced）`)
+  }
+}
+
 // 说明：npm 曾把 git 依赖规范化成 `git+ssh://…` 导致 CI 无密钥 clone 失败；pnpm 的
 // pnpm-lock 始终记录 codeload 的 https tarball URL，无此问题，故不再需要改写。
 

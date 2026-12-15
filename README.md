@@ -5,7 +5,9 @@
 面向自建服务与容器部署。
 
 它不 fork 上游代码，而是直接把上游的插件装载起来 —— 所以**渠道、模型、协议、界面
-都跟着上游走**，本项目自己只负责鉴权、状态隔离与对外接口。
+都跟着上游走**，本项目自己只负责鉴权、状态隔离与对外接口。在此之上另有三套**自带业务层**
+的平行渠道（`astudio2/`、`lingxi/`、`kuku/`），不依赖上游插件网关，见下文
+[「平行渠道」](#平行渠道astudio2-lingxi-与-kuku)一节。
 
 <img width="1277" height="919" alt="总览界面" src="https://github.com/user-attachments/assets/b3fc1739-37b5-43b1-a927-78c4b706fec7" />
 
@@ -197,6 +199,299 @@ channels:
 指向网关、`api_key` 填网关 Key。模型 ID 形如 `provider/模型名`（如
 `codearts/deepseek-v4.1-flash`），**必须带渠道前缀**，可用模型以 `GET /v1/models` 为准。
 支持 SSE 流式与 base64 内联图片输入。
+
+### 平行渠道：`astudio2/`、`lingxi/` 与 `kuku/`
+
+「平行渠道」是在上游 Jet Hub 之外、由本仓库**自带业务层**的渠道：它不走上游插件网关，
+而是把 `/v1/chat/completions` 里 `model` 以特定前缀（如 `astudio2/`）开头的请求**分流到
+本仓库自己的网关**，其余请求仍反代 8326。当前有 `astudio2`、`lingxi`、`kuku` 三个平行渠道，
+模型 ID 形如 `astudio2/<slug>`、`lingxi/<slug>`、`kuku/<slug>`（如 `lingxi/glm-5.3`、
+`kuku/auto`），同样带渠道前缀、走 `/v1` 与网关 Key。管理入口在「渠道管理 → 左侧 rail 的
+『平行渠道』」分组里。
+
+三个渠道正好是**三套可复刻的模板**，新增渠道时按目标上游的复杂度挑一个：
+
+| 模板       | 代表       | 适用上游                                                          | 体量                                  |
+| ---------- | ---------- | ----------------------------------------------------------------- | ------------------------------------- |
+| 重型业务层 | `astudio2` | 要登录换会话、有积分/权益、模型目录要自己排、请求要修复与降级     | `server/` 4 个子目录 + 7 个领域文件   |
+| 轻量翻译层 | `lingxi`   | 一条凭据就能用、上游直接给 SSE 流、只需把它翻成 OpenAI chunk      | `server/` 4 个子目录 + 9 个领域文件   |
+| 轻量翻译层 | `kuku`     | 网页端 Cookie 换三件套、每轮新建会话（无服务端上下文）、无原生工具 | `server/` 4 个子目录 + 10 个领域文件  |
+
+三者的**对外契约、装配点、备份并入方式完全一致**，只是内部复杂度不同 —— 具体照着抄哪几个
+文件，见[开发者：新增平行渠道](#开发者新增平行渠道三套模板)。
+
+#### astudio2 概览
+
+- **登录**：手机号 + 短信验证码（先 `GET /login/geetest` 取风控参数），也支持导入已有凭据；
+- **账号池**：刷新状态、探活（`test`）、签到（`checkin` / `checkin-all`）、领奖（`redeem`）、
+  保活（`keepalive`）；
+- **模型目录**：从上游拉取后落盘，可逐个隐藏（`PATCH /models/<slug>`）；
+- **请求链路**：`server/gateway/select.ts` 选号 → `relay.ts` 转发 → `repair.ts` 修请求体 →
+  `sse.ts` 翻译 + `usage.ts` 统计；失败时按 `engine.ts` 的降级策略换号重试；
+- **用量与权益**：`GET /benefits/summary`、`GET /usage/summary`、`GET /usage/recent`；
+- **前端**：`/astudio2` 页面（账号池 / 模型 / 设置 / 用量）+ 渠道页侧栏 `Astudio2RailGroup`。
+
+#### astudio2 账号的备份与恢复
+
+astudio2 账号跟着**上游「设置 → 备份与恢复」一起走**：备份文件里除了上游各渠道账号，
+还多出一段独立的 `astudio2` 子结构（含 astudio2 账号及其凭据）。恢复时同样整体带回，
+两种语义与上游一致：
+
+- **恢复（replace）**：用备份快照**整体替换** astudio2 账号池；
+- **合并（merge）**：只追加，按 `accountId` 跳过已存在的账号，不删本地账号。
+
+也可以在 astudio2 账号池页面直接操作：
+
+- **「导出」按钮**：单独导出 astudio2 账号整包，落盘为 `astudio2-accounts-<日期>.json`；
+- **「导入」按钮**：喂入这份 JSON（也支持直接喂上游备份文件，会自动取其 `.astudio2`
+  子结构），弹出确认选择「合并」或「整体替换」。
+
+> ⚠️ **凭据在备份文件里是明文**：astudio2 账号的 token 在磁盘上原本是 AES-256-GCM 密文，
+> 但密文的 AAD 绑定了本机 `secret.key` 与账号 id，**换了机器就解不开**。所以备份时会把
+> 它们解密成明文放进备份文件（与上游把凭据原文写进备份的口径一致），以便跨机迁移。
+> 明文仅存在于这份备份文件里，导入后会用目标机的 `secret.key` 重新加密。因此：
+> **备份文件等同于明文凭据，务必当作敏感信息保管**；上游「加密备份」导出时它是随
+> 整包一起加密的。
+
+> **参考项目**：本仓库的 astudio2 业务层移植自 `astudio2api`，其致谢的 GitHub 项目如下
+> （均为独立实现参考，本项目不复制其代码）：
+> - [`Cwentor/dsh-astudio-connect`](https://github.com/Cwentor/dsh-astudio-connect)（MIT）：模型目录、积分、探测、请求修复/降级/诊断的语义参考。
+> - [`2951461586/AStudio2API`](https://github.com/2951461586/AStudio2API)（MIT）：独立部署所需的登录、会话、凭据换取与权益协议研究参考。
+> - [`ardeyouxipianyi/workbuddy2api-hub`](https://github.com/ardeyouxipianyi/workbuddy2api-hub)：产品形态与交付方式参考。
+
+#### lingxi 概览
+
+灵犀（WPS Lingxi）桌面端协议的移植实现，模型 ID 形如 `lingxi/<slug>`（如
+`lingxi/deepseek-v4.1-flash`、`lingxi/glm-5.3`），同样走 `/v1` 与网关 Key。
+上游每次对话是**三步**：`cowork/sessions` 建会话 → `credits/runs` 领 run →
+`agent-runtime/chat/completions` 拿 SSE。本模块把 SSE 翻译成 OpenAI 的 chunk，
+客户端要非流式时再自行聚合。
+
+**账号**：只需要 `wps_sid`。可以只粘裸 sid，也可以粘整段 Cookie
+（`wps_sid=…; wpsua=…; csrf=…`，会一并带上）；每行一个、支持批量。导入时会立刻调
+余额接口验活，验不过的直接拒收，不会在池子里躺死号。「浏览器登录」会在服务同机拉起
+独立 profile 的 Chromium，用 CDP 抓 HttpOnly 的 `wps_sid` 直接入池。
+
+**SSE 翻译**（`server/gateway/translate.ts`）：上游每行**不带 `event:` 名**，正文在
+`choices[0].text`、思考在 `choices[0].reasoning_content`，工具调用是**分片增量** ——
+首块给 `id`/`name`、`arguments` 为空串，之后每块只带一段 `arguments`。翻译层因此要：
+
+- 省略空的 `id`/`name`：照抄空串会让客户端把首块的函数名覆盖成 `""`；
+- 流式按 `index` 原样下发分片，末块 `finish_reason` 写 `tool_calls`；
+- 非流式用 `mergeToolDeltas()` 按 `index` 拼参数、`toolCallsFrom()` 出完整的
+  `message.tool_calls`，并把 `content` 置 `null`。
+
+**签到与任务**：调用任务中心的 `daily_check_in` 领取，用领取前后的余额差值算出本次所得智点。
+设置里可开「每日自动签到」并指定 0–23 时的签到时刻；同一天不会重复签。任务中心只有
+「每日签到 + 三个体验任务」，没有接受/进度，只有领取与代跑（`GET /tasks`、`POST /tasks/run`）。
+
+**模型目录**：从 `sessions/plans` 拉取，落盘缓存；拉取失败不清空旧目录。`/v1/models` 里
+给标准字段 `context_window`、`max_tokens`、`input`（是否含 `image` 看 `supportsImages`），
+`max_output_tokens`、`reasoning_efforts`、`input_modalities` 只作扩展字段。
+
+> ⚠️ **关于扣费**：上游在 `execution_status` 上报 `completed` 时才结算扣智点。
+> 本模块默认**不上报**（`reportLifecycle = false`），即只消耗额度不扣智点，但会让 run
+> 长期停留在「进行中」。要与真实客户端行为一致，请在设置里打开「上报 run 结算」。
+
+**备份与恢复**：与 astudio2 一致，跟着上游「设置 → 备份与恢复」走，备份文件里多一段
+`lingxi` 子结构；`replace` 整体替换、`merge` 按 `uid` 跳过已存在项。账号池页面也有
+独立的「导出 / 导入备份」按钮，落盘为 `lingxi-accounts-<日期>.json`。
+
+> ⚠️ 与 astudio2 同样：凭据在备份文件里是明文（AAD 绑本机 `secret.key`，跨机解不开），
+> 备份文件请按敏感信息保管。
+
+**管理接口**（`/admin/api/lingxi`，需管理密钥）：
+
+| 分组     | 端点                                                                                                          |
+| -------- | ------------------------------------------------------------------------------------------------------------- |
+| 账号     | `GET /accounts`、`POST /accounts/import`、`POST /accounts/:id/{refresh,checkin,test}`、`DELETE /accounts/:id` |
+| 浏览器   | `POST /accounts/browser/{start,cancel}`、`GET /accounts/browser/poll`                                         |
+| 签到任务 | `POST /checkin`、`GET /tasks`、`POST /tasks/run`、`POST /accounts/:id/tasks/{claim,auto}`                     |
+| 模型     | `GET /models`、`POST /models/refresh`、`POST /models/visibility`                                              |
+| 设置     | `GET /settings`、`PUT /settings`、`GET /endpoint`、`GET /system`                                              |
+| 备份     | `GET /export`、`POST /import`                                                                                 |
+
+> **参考项目**：协议实现参考 [`haoxinyu1/lingxi2api-panel`](https://github.com/haoxinyu1/lingxi2api-panel)
+> 与 [`ketion/lingxi2api-panel`](https://github.com/ketion/lingxi2api-panel)（独立实现参考，
+> 本项目按其协议语义用 TypeScript 重写，不复制其代码）。
+
+#### kuku 概览
+
+酷酷（百度 GenFlow Pro 网页版 `kuku.baidu.com`）的协议移植实现，模型 ID 形如
+`kuku/<slug>`（如 `kuku/auto`、`kuku/glm-5.3`、`kuku/ernie-5.1`），同样走 `/v1` 与网关 Key。
+上游是**网页端会话协议**：Cookie 换三件套 → 建会话 → 分配算力 → 取 SSE。
+
+**账号**：只支持「浏览器登录」—— 在服务同机拉起独立 profile 的 Chromium 打开
+`kuku.baidu.com`，扫码登录后由 CDP 读 HttpOnly Cookie 直接入池，支持多账号、启停、删除、
+刷新验活（`refresh`）与探活（`test`）。
+
+> ⚠️ **Cookie 必须过白名单**：上游只认 `BDUSS` / `BAUID` / `STOKEN` / `PTOKEN` 及其
+> `_BFESS` 变体共 8 项（见 `server/upstream/cookie.ts`）。把浏览器里所有 Cookie 原样拼进去
+> 会被判「未登录」（`errno=-6`）—— 这是本渠道最容易踩的坑。
+
+**请求链路**（`server/upstream/client.ts`）：`common/userreport` 换取
+`{bdstoken, uinfo, uk}`（600 秒缓存 + 单飞 Promise，避免并发刷成不同值）→
+`sendmsg` 建会话 → `idallochstr` 分配算力 → `sessionswitch`（容错忽略）→
+`sse/getchatcontent` 拿 SSE。**每轮都新建上游会话**，因此上游没有服务端多轮上下文，
+多轮历史在 `server/gateway/prompt.ts` 里压平成单条 prompt（`[系统指令] ` /
+`[助手之前的回复] ` 前缀）。
+
+**工具调用（best-effort）**：上游没有原生 `tools`。带 `tools` 的请求会把工具定义渲染成文本
+协议注入 prompt，再从回复尾部按定界符解析回标准 `tool_calls`（`arguments` 必须能 parse 成
+对象，否则整条丢弃）。**流式带 `tools` 时会先缓冲全文**、命中才一次性下发聚合的
+`tool_calls` delta（末块 `finish_reason="tool_calls"`），因此首字节延迟接近整段生成时间；
+不带 `tools` 时逐 delta 透传，保持低延迟。自定义工具可能被上游人格拒绝，属预期行为。
+
+**签到**：`freepoint/homenew` 取任务面板，`freepoint/taskComplete`（**form 编码**）领
+`LOGIN`（每日登录）与 `CHAT`（完成一次对话）；`INVITE_*` 需要邀请好友，不做自动完成。
+设置里可开「每日自动签到」并指定 0–23 时的签到时刻，同一天不会重复签。
+
+**模型目录**：上游不给上下文窗口，`listModels()` 用保守常量（`context_window` 131072、
+`max_tokens` 8192、`input` 仅 `text`）—— **是估计值，不是实测**。13 个模型可逐个隐藏。
+
+**管理接口**（`/admin/api/kuku`，需管理密钥）：
+
+| 分组   | 端点                                                                                                                    |
+| ------ | ----------------------------------------------------------------------------------------------------------------------- |
+| 账号   | `GET /accounts`、`PATCH /accounts/:id`、`DELETE /accounts/:id`、`POST /accounts/:id/{refresh,test,checkin}`、`GET /accounts/:id/board` |
+| 浏览器 | `POST /accounts/browser/start`、`GET /accounts/browser/poll`、`POST /accounts/browser/cancel`                            |
+| 签到   | `POST /checkin`（全部账号）                                                                                             |
+| 模型   | `GET /models`、`POST /models/visibility`                                                                                |
+| 设置   | `GET /settings`、`PUT /settings`、`GET /endpoint`、`GET /system`                                                        |
+| 备份   | `GET /export`、`POST /import`                                                                                           |
+
+> ⚠️ **TLS 指纹**：参考实现用 `curl_cffi` 伪造 Chrome 指纹，本模块走 Node 原生 `fetch`，
+> 指纹不同。若上游开始风控，`errno` / `status.code` 与原始响应片段会透出到账号卡的
+> `lastError`；所有出站请求都收敛在 `server/upstream/client.ts`，届时只需替换这一个入口。
+
+**参考项目**：协议语义来自 `kuku2api-main`（独立实现参考，本项目用 TypeScript 重写，
+不复制其代码）。
+
+#### 开发者：新增平行渠道（三套模板）
+
+先选模板，再照抄。三个渠道的**外层契约完全一致**（见下面「三个接入点」），差别只在
+`server/` 里有多少业务。按目标上游挑一个当母本：
+
+| 契约项   | `astudio2`（重型）                                                               | `lingxi`（轻量）                                       | `kuku`（轻量）                                          |
+| -------- | -------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------- |
+| 工厂     | `createAstudio2({ home, logger })`                                               | `createLingxi({ dataDir, config?, version? })`         | `createKuku({ dataDir, config?, version? })`            |
+| 聊天     | `handleChat({ res, body, caller, signal }) => Promise<boolean>`（返回是否已接管） | `handleChat(res, body, model, signal) => Promise<void>` | `handleChat(res, body, model, signal) => Promise<void>` |
+| 模型     | `listModels() => any[]`                                                          | `listModels() => any[]`                                | `listModels() => any[]`                                 |
+| 管理 API | `router` 挂 `/admin/api/astudio2`                                                | `router` 挂 `/admin/api/lingxi`                        | `router` 挂 `/admin/api/kuku`                           |
+| 备份     | `exportAstudioBackup(store, masterKey)` / `importAstudioBackup(...)`             | `exportBundle()` / `importBundle(raw, mode)`           | `exportBundle()` / `importBundle(raw, mode)`            |
+| 数据目录 | `<home>/astudio2`                                                                | `<home>/lingxi`                                        | `<home>/kuku`                                           |
+
+**模板 A（`astudio2`）：上游要登录、有积分/权益、请求要修复与降级**
+
+```text
+src/modules/astudio2/
+├── index.ts            # createAstudio2()：契约出口 + 全部管理路由
+├── shared/             # constants.ts（上游基址/前缀）、types.ts（跨端类型）
+└── server/
+    ├── astron/         # 上游协议：client / session / accounts / catalog
+    ├── gateway/        # select 选号 → relay 转发 → repair 修请求 → sse 翻译 → usage
+    ├── store/          # state 落盘（atomic / schema / logs）
+    ├── crypto/         # secretbox / apikey / password / session
+    ├── auth.ts         # 手机号 + 验证码登录
+    ├── services.ts     # 业务对象装配（accounts / catalog / store / masterKey）
+    ├── scheduler.ts    # 定时签到 / 保活 / 目录刷新
+    └── backup.ts       # 备份子结构导出、导入（merge / replace）
+```
+
+**模板 B（`lingxi`）：一条凭据就能用，主要工作是翻译 SSE**
+
+```text
+src/modules/lingxi/
+├── index.ts            # createLingxi()：契约出口 + 全部管理路由
+├── shared/             # constants.ts（上游基址/前缀）、types.ts（跨端类型）
+└── server/
+    ├── upstream/       # client（sessions → runs → chat 三步）/ cookie 解析 / ws
+    ├── gateway/        # chat 编排 + translate（SSE → OpenAI chunk，含分片工具调用）
+    ├── store/          # state 落盘（atomic / schema）
+    ├── crypto/         # secretbox（AAD 绑本机 secret.key）
+    ├── accounts.ts     # 导入验活、选号、签到、探活
+    ├── catalog.ts      # 模型目录（sessions/plans）
+    ├── tasks.ts        # 任务中心（签到 / 体验任务）
+    ├── browser-login.ts # CDP 抓 HttpOnly 凭据
+    ├── backup.ts       # 备份子结构
+    └── config / logger / scheduler / util
+```
+
+**模板 C（`kuku`）：网页端 Cookie 换令牌，主要工作在 SSE + prompt 层协议**
+
+```text
+src/modules/kuku/
+├── index.ts            # createKuku()：契约出口 + 全部管理路由
+├── shared/             # constants.ts（上游基址/前缀/模型快照）、types.ts（跨端类型）
+└── server/
+    ├── upstream/       # client（userreport 换三件套 → sendmsg → idallochstr → sse）/
+    │                   #   sse（data: 帧解析）/ cookie（8 项鉴权白名单）
+    ├── gateway/        # chat 编排 / prompt 压平多轮 / toolcall（文本协议注入+解析）/
+    │                   #   translate（OpenAI chunk 组装）
+    ├── store/          # state 落盘（atomic / schema）
+    ├── crypto/         # secretbox（AAD 绑本机 secret.key）
+    ├── accounts.ts     # 入池验活、选号、探活
+    ├── catalog.ts      # 静态模型目录 + 可见性
+    ├── checkin.ts      # freepoint 任务面板与领取（form 编码）
+    ├── browser-login.ts # CDP 抓 HttpOnly Cookie
+    ├── backup.ts       # 备份子结构
+    └── config / logger / scheduler / util
+```
+
+**三个接入点（三套模板共用）**
+
+1. `src/server.ts` 装配：
+
+```ts
+const astudio2 = await createAstudio2({ home: host.home, logger })
+const lingxi = await createLingxi({ dataDir: join(host.home, "lingxi") })
+const kuku = await createKuku({ dataDir: join(host.home, "kuku") })
+const { proxyToGateway } = createGatewayController({
+  host,
+  callerGate,
+  logger,
+  upstreamTimeoutMs,
+  astudio2,
+  lingxi,
+  kuku,
+})
+adminApi.use("/api/astudio2", adminGuard, astudio2.router)
+adminApi.use("/api/lingxi", adminGuard, lingxi.router)
+adminApi.use("/api/kuku", adminGuard, kuku.router)
+```
+
+2. `src/modules/gateway/gateway.controller.ts` 分流（在 `proxyToGateway` 里）：
+
+- 只在 `url.pathname === "/v1/chat/completions"` 且 `parsed.model.startsWith("<prefix>/")` 时接管；
+- **必须先自己核 Bearer**（`locallyAuthorized`）：这条分支不经过上游网关，漏了等于自带一条
+  无鉴权入口；
+- 请求体已读进 `bufferedBody`，分支没命中时必须复用它继续转发（流已被消费）；
+- `/v1/models` 分支把 `xxx.listModels()` 并进 `payload.data` —— 上游 8326 没起来也要能返回
+  本渠道的模型。
+
+3. 上游「备份与恢复」旁路（同在 `server.ts` 的 RPC 转发处）：
+
+- 导出：先让上游返回，再往 `payload` 里贴 `payload.<channel> = xxx.exportBundle()`；
+- 导入：取出子结构各自导入 → 从 `payload` 里 `delete` 掉再转发上游 → 把导入结果并回响应；
+- 子结构解析失败只记 `xxxError`，**不能**拖垮上游账号池的导入。
+
+**前端接入（三套共用）**
+
+1. `web/api/<channel>.ts` —— API 封装（对齐 `web/api/astudio2.ts` / `web/api/lingxi.ts` / `web/api/kuku.ts`）；
+2. `web/pages/<channel>/index.tsx`（+ `*.module.less`）—— 页面本体；
+3. `web/routes.tsx` —— `lazy(() => import("./pages/<channel>/index"))` + 一条路由；
+4. `web/pages/channels/<Channel>RailGroup.tsx`（+ `.module.less`）—— 渠道页左侧 rail 分组。
+
+给新渠道自检一遍：`/v1/models` 能返回模型、带前缀的请求能分流、Bearer 错时返回 401、
+`/v1/chat/completions` 的流式与非流式都通（带 `tools` 各试一次）、备份导出再导入能还原，
+以及 `stop()` 里确实停了调度器并 `flush` 了状态。
+
+> ⚠️ **模型字段必须对齐 OpenAI 标准**：`/v1/models` 是 codebuddy / Codex / Cline 等 agent
+> 判断上下文窗口、触发「自动压缩对话」的依据。这些客户端读的是标准字段
+> `context_window`（窗口上限）与 `max_tokens`（输出预算），**不是** AStudio 风格的非标准名
+> `max_output_tokens` / `input_modalities`。新增渠道的 `listModels()` 至少要返回
+> `context_window`、`max_tokens`、`input`，否则 agent 读不到窗口信息、不会在历史超长时
+> 自动压缩，会话会被上游拒收。非标准字段可作为扩展字段保留，但不能替代标准字段。
 
 ### 聚合路由
 

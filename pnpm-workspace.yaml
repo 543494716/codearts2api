@@ -13,7 +13,7 @@ packages:
 #     URL（含 commit），升级上游 commit 时由 scripts/upgrade-upstream.mjs 自动改写本行；
 #   - esbuild：vite-plus / vitest / @vitejs/plugin-react 的传递依赖，postinstall 要落平台二进制。
 allowBuilds:
-  'dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/e7621e3c5c9617e6d9397e622f7b9269ce3f6aac': true
+  'dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/d0a857f96a4f381ea2dad66552ed1dd57c1f6b07': true
   esbuild: true
 
 # Vite+ 官方要求：把 vite 依赖别名到它捆绑的 core（与安装的 vite-plus 版本一致），
@@ -26,12 +26,11 @@ overrides:
 minimumReleaseAge: 0
 
 # 上游补丁：**唯一**允许偏离上游源码的地方（`patches/`，由 `pnpm patch` 产出）。
-# 当前补丁修 `lib/openai-gateway/stream.js` 的「首帧」判据：上游用「参数字符数为 0」
-# 判断首帧，而首帧参数常为空串 ⇒ 后续每帧都重发 `id` + `function.name` ⇒ OpenAI 兼容
-# 客户端 `name += delta.name` 拼出 `BashBashBash…`，工具表里没有该名字
-# （`does not exist in the current tool set`）。
-# ⚠️ 升级上游 commit 后先跑 `pnpm install`：若报 patch 应用失败（上下文漂移），说明上游
-#    改动了该文件 —— 先删掉本段与 `patches/`、装一份干净上游，确认问题仍在才重打补丁。
-#    删补丁的条件与完整说明见 AGENTS.md「上游补丁」。
+# 当前补丁修 `lib/openai-gateway/stream.js` 的「首帧判据」：上游用
+# `sentArguments.length === 0` 判首帧，名字先到、参数为空时该判据在后续每帧都成立
+# ⇒ 重复下发 `id` / `function.name` ⇒ OpenAI 兼容客户端 `name += delta.name`
+# 拼出 `BashBashBash…`，工具表里没有该名字（`does not exist in the current tool set`）。
+# ⚠️ 升级上游 commit 后，此补丁的上下文会漂移：先删掉本段与 `patches/` 里的补丁，
+#    在干净上游上确认问题是否仍在，确实仍在才重打（`pnpm patch` → 改 → `pnpm patch-commit`）。
 patchedDependencies:
-  dsh-providers-hub@0.2.2-rc.5: patches/dsh-providers-hub@0.2.2-rc.5.patch
+  dsh-providers-hub@0.3.0-rc.2: patches/dsh-providers-hub@0.3.0-rc.2.patch

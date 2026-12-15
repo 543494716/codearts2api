@@ -1,194 +1,111 @@
 @echo off
-setlocal EnableExtensions EnableDelayedExpansion
-chcp 65001 >nul 2>&1
+setlocal enabledelayedexpansion
+chcp 65001 >nul
+cd /d "%~dp0"
 
-rem ============================================================================
-rem  codearts2api 单文件 exe 打包
-rem
-rem  产物: build\codearts2api.exe
-rem  双击运行时是原生 WebView2 窗口, 不弹浏览器、不显示控制台。
-rem
-rem  用法:
-rem    build-exe.bat             构建前后端 -> 打包
-rem    build-exe.bat /skipbuild  跳过构建, 直接用现有 dist / dist-server 打包
-rem    build-exe.bat /clean      先清掉 build\stage 等中间产物再打包
-rem
-rem  说明:
-rem    make-exe.ps1 的 -Rebuild 依赖 build\build-web.cmd / build-server.cmd /
-rem    stage-deps.cmd 三个脚本, 它们已不在仓库里。所以这里由 bat 自己跑
-rem    等价的 vp build / tsc, 再调不带 -Rebuild 的打包脚本。
-rem ============================================================================
+set "APP_NAME=codearts2api"
+set "PORT=%~1"
+if "%PORT%"=="" set "PORT=8080"
+set "ADMIN_KEY=%~2"
+if "%ADMIN_KEY%"=="" set "ADMIN_KEY=123456"
+set "BIND_HOST=%~3"
+if "%BIND_HOST%"=="" set "BIND_HOST=0.0.0.0"
 
-set "ROOT=%~dp0"
-if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
-cd /d "%ROOT%" || (echo [ERROR] 无法进入项目目录: %ROOT% & exit /b 1)
-
-set "NODE_BIN=C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin"
-set "NODE_EXE=%NODE_BIN%\node.exe"
-set "GO_EXE=E:\test\tools\go\bin\go.exe"
-set "PS1=%ROOT%\build\make-exe.ps1"
-set "OUT_EXE=%ROOT%\build\codearts2api.exe"
-set "LOGDIR=%ROOT%\build\logs"
-
-set "SKIPBUILD=0"
-set "DOCLEAN=0"
-for %%A in (%*) do (
-  if /i "%%~A"=="/skipbuild" set "SKIPBUILD=1"
-  if /i "%%~A"=="/clean"     set "DOCLEAN=1"
-)
+echo ==========================================================
+echo  codearts2api  ^> 单文件 exe
+echo  port=%PORT%   bind=%BIND_HOST%   admin key=%ADMIN_KEY%
+echo  用法: build-exe.bat [端口] [管理密钥] [监听地址]
+echo ==========================================================
 
 echo.
-echo ============================================================
-echo   codearts2api - 单文件 exe 打包
-echo ============================================================
-echo   项目: %ROOT%
-echo.
-
-rem ---- 0. 前置检查 -----------------------------------------------------------
-if not exist "%NODE_EXE%" (
-  echo [ERROR] 找不到 node.exe:
-  echo         %NODE_EXE%
-  exit /b 1
+echo [1/5] 定位工具链
+set "NODE_BIN="
+for %%I in (node.exe) do if not "%%~$PATH:I"=="" set "NODE_BIN=%%~$PATH:I"
+if not defined NODE_BIN if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_BIN=%ProgramFiles%\nodejs\node.exe"
+if not defined NODE_BIN if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "NODE_BIN=%LOCALAPPDATA%\Programs\nodejs\node.exe"
+if not defined NODE_BIN for /f "delims=" %%D in ('dir /b /o-n "%USERPROFILE%\.workbuddy\binaries\node\versions" 2^>nul') do if not defined NODE_BIN if exist "%USERPROFILE%\.workbuddy\binaries\node\versions\%%D\node.exe" set "NODE_BIN=%USERPROFILE%\.workbuddy\binaries\node\versions\%%D\node.exe"
+if not defined NODE_BIN (
+  echo   [x] 找不到 node.exe：先装 Node 22+，或把 node 目录加进 PATH
+  goto :fail
 )
-if not exist "%GO_EXE%" (
-  echo [ERROR] 找不到 go.exe:
-  echo         %GO_EXE%
-  exit /b 1
-)
-if not exist "%PS1%" (
-  echo [ERROR] 找不到打包脚本:
-  echo         %PS1%
-  exit /b 1
-)
-if not exist "%ROOT%\build\stage-app\node_modules" (
-  echo [ERROR] 缺少运行时依赖: build\stage-app\node_modules
-  echo         该目录是打包前置产物, 缺失时无法生成 exe。
-  exit /b 1
-)
-
-for %%V in ("%NODE_EXE%") do set "NODEDIR=%%~dpV"
-set "PATH=%NODE_BIN%;%PATH%"
-
-for /f "delims=" %%v in ('"%NODE_EXE%" --version 2^>nul') do set "NODEVER=%%v"
-echo   node : %NODEVER%
-echo   go   : %GO_EXE%
-echo.
-
-if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>&1
-
-rem ---- 1. 可选清理 -----------------------------------------------------------
-if "%DOCLEAN%"=="1" (
-  echo [1/4] 清理中间产物...
-  if exist "%ROOT%\build\stage"       rd /s /q "%ROOT%\build\stage" 2>nul
-  if exist "%ROOT%\build\payload.zip" del /q "%ROOT%\build\payload.zip" 2>nul
-  if exist "%ROOT%\build\launcher.exe" del /q "%ROOT%\build\launcher.exe" 2>nul
-  if exist "%ROOT%\build\packer.exe"   del /q "%ROOT%\build\packer.exe" 2>nul
-  echo       完成
-  echo.
-) else (
-  echo [1/4] 跳过清理 ^(加 /clean 可清理^)
-  echo.
-)
-
-rem ---- 2. 构建前端 + 后端 ----------------------------------------------------
-if "%SKIPBUILD%"=="1" (
-  echo [2/4] 跳过构建 ^(/skipbuild^)
-  echo.
-  if not exist "%ROOT%\dist\index.html" (
-    echo [ERROR] dist\index.html 不存在, 无法跳过构建
-    exit /b 1
-  )
-  if not exist "%ROOT%\dist-server\index.js" (
-    echo [ERROR] dist-server\index.js 不存在, 无法跳过构建
-    exit /b 1
-  )
-) else (
-  echo [2/4] 构建前端和后端...
-
-  if not exist "%ROOT%\node_modules\.bin\vp.CMD" (
-    echo [ERROR] 找不到 node_modules\.bin\vp.CMD
-    echo         请先安装依赖: pnpm install --frozen-lockfile
-    exit /b 1
-  )
-
-  rem 注意: echo 里的 `>` 会被 cmd 当成重定向，写 "-> dist\" 会报
-  rem       "The system cannot find the path specified."，所以这里一律用 ^> 转义。
-  echo       前端 ^-^> dist\
-  call "%ROOT%\node_modules\.bin\vp.CMD" build > "%LOGDIR%\web.log" 2>&1
-  if errorlevel 1 (
-    echo [ERROR] 前端构建失败, 日志: %LOGDIR%\web.log
-    echo ----------------------------------------
-    powershell -NoProfile -Command "Get-Content -Path '%LOGDIR%\web.log' -Tail 30"
-    echo ----------------------------------------
-    exit /b 1
-  )
-
-  echo       后端 ^-^> dist-server\
-  call "%ROOT%\node_modules\.bin\vp.CMD" exec tsc -p tsconfig.server.json > "%LOGDIR%\server.log" 2>&1
-  if errorlevel 1 (
-    echo [ERROR] 后端构建失败, 日志: %LOGDIR%\server.log
-    echo ----------------------------------------
-    powershell -NoProfile -Command "Get-Content -Path '%LOGDIR%\server.log' -Tail 30"
-    echo ----------------------------------------
-    exit /b 1
-  )
-
-  if not exist "%ROOT%\dist\index.html" (
-    echo [ERROR] 构建后仍未生成 dist\index.html
-    exit /b 1
-  )
-  if not exist "%ROOT%\dist-server\index.js" (
-    echo [ERROR] 构建后仍未生成 dist-server\index.js
-    exit /b 1
-  )
-  echo       完成
-  echo.
-)
-
-rem ---- 3. 调用打包脚本 -------------------------------------------------------
-echo [3/4] 收集 / 压缩 / 编译 launcher / 拼装...
-if exist "%OUT_EXE%" (
-  echo       删除旧产物
-  del /q "%OUT_EXE%" 2>nul
-)
-
-powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%"
+for %%I in ("%NODE_BIN%") do set "PATH=%%~dpI;%PATH%"
+echo   node : %NODE_BIN%
+where go >nul 2>nul
 if errorlevel 1 (
-  echo.
-  echo [ERROR] 打包失败
-  echo         常见原因:
-  echo           - build\stage-app\node_modules 缺少运行时依赖
-  echo           - Go 编译失败 ^(检查 %GO_EXE%^)
-  echo           - 磁盘空间不足
-  exit /b 1
+  echo   [x] 找不到 go.exe：打包需要 Go 1.22+（只用于编译启动器）
+  goto :fail
 )
-echo.
+echo   go   : ok
 
-rem ---- 4. 校验产物 -----------------------------------------------------------
-echo [4/4] 校验产物...
-if not exist "%OUT_EXE%" (
-  echo [ERROR] 未生成 %OUT_EXE%
-  exit /b 1
+echo.
+echo [2/5] 构建前端 + 后端
+if exist "node_modules\.bin\vp.cmd" (
+  call "node_modules\.bin\vp.cmd" build
+) else (
+  call pnpm run build:web
+)
+if errorlevel 1 goto :fail
+if exist "node_modules\.bin\tsc.cmd" (
+  call "node_modules\.bin\tsc.cmd" -p tsconfig.server.json
+) else (
+  call pnpm run build:server
+)
+if errorlevel 1 goto :fail
+echo   dist\ + dist-server\ 就绪
+
+echo.
+echo [3/5] 准备运行时依赖
+if exist "build\stage-app\node_modules" (
+  echo   复用 build\stage-app\node_modules
+  goto :pack
+)
+echo   首次打包：在 build\stage-app 安装生产依赖
+if not exist "build\stage-app" md "build\stage-app"
+copy /y package.json "build\stage-app\" >nul
+if exist pnpm-lock.yaml copy /y pnpm-lock.yaml "build\stage-app\" >nul
+if exist pnpm-workspace.yaml copy /y pnpm-workspace.yaml "build\stage-app\" >nul
+if exist patches xcopy "patches" "build\stage-app\patches" /e /i /y >nul
+where pnpm >nul 2>nul
+if errorlevel 1 (
+  echo   [x] 缺少 pnpm：请先手动把生产依赖装到 build\stage-app\node_modules
+  goto :fail
+)
+pushd "build\stage-app"
+call pnpm install --prod --frozen-lockfile --config.node-linker=hoisted
+set "RC=!ERRORLEVEL!"
+popd
+if not "!RC!"=="0" goto :fail
+
+:pack
+echo.
+echo [4/5] 检查是否有同名 exe 正在运行
+tasklist /fi "imagename eq %APP_NAME%.exe" 2>nul | find /i "%APP_NAME%.exe" >nul
+if not errorlevel 1 (
+  echo   [!] %APP_NAME%.exe 正在运行，先关掉它再打包（否则覆盖失败）
+  goto :fail
 )
 
-for %%F in ("%OUT_EXE%") do set "EXESIZE=%%~zF"
-set /a EXEMB=%EXESIZE%/1048576
-echo       路径: %OUT_EXE%
-echo       大小: %EXEMB% MB
-echo       时间: %~t0
+echo.
+echo [5/5] 打包
+set "PACK_PS1="
+if exist "%USERPROFILE%\.codebuddy\skills\desktop-exe-packager\scripts\build-exe.ps1" set "PACK_PS1=%USERPROFILE%\.codebuddy\skills\desktop-exe-packager\scripts\build-exe.ps1"
+if not defined PACK_PS1 if exist "%USERPROFILE%\.workbuddy\skills\desktop-exe-packager\scripts\build-exe.ps1" set "PACK_PS1=%USERPROFILE%\.workbuddy\skills\desktop-exe-packager\scripts\build-exe.ps1"
+if not defined PACK_PS1 if exist "build\build-exe.ps1" if exist "assets\launcher" set "PACK_PS1=build\build-exe.ps1"
+if not defined PACK_PS1 (
+  echo   [x] 找不到打包器 build-exe.ps1
+  echo       装 CodeBuddy 的 desktop-exe-packager skill，或把它的 assets\ 复制到本项目根
+  goto :fail
+)
+echo   脚本: %PACK_PS1%
+call powershell -NoProfile -ExecutionPolicy Bypass -File "%PACK_PS1%" -AppName %APP_NAME% -NodeEntry dist-server/index.js -Port %PORT% -BindHost %BIND_HOST% -ExtraEnv "CODEARTS2API_ADMIN_KEY=%ADMIN_KEY%"
+if errorlevel 1 goto :fail
 
 echo.
-echo ============================================================
-echo   打包完成
-echo ============================================================
-echo   产物    : %OUT_EXE%
-echo   UI      : 原生 WebView2 窗口 ^(无控制台、无浏览器^)
-echo   首次运行: 在 exe 旁解出 runtime\
-echo   状态目录: exe 旁的 data\
-echo   默认密码: 123456
-echo   日志    : data\launcher.log, data\server.log
-echo ============================================================
-echo.
-
-endlocal
+for %%F in ("build\%APP_NAME%.exe") do echo   产物: %%~fF  ^(%%~zF 字节^)
+echo   完成。双击 exe 即可运行（首次启动会解包 runtime\）。
 exit /b 0
+
+:fail
+echo.
+echo [x] 打包失败：看上方日志，或 build\logs\ 下的记录。
+exit /b 1

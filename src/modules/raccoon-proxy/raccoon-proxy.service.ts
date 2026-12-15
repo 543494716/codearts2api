@@ -52,9 +52,6 @@ export interface RaccoonProxyHealth {
   lastLatencyMs: number | null
   lastCheckedAt: string | null
   lastError: string | null
-  lastSuccessAt: number
-  /** 记录该 IP 下各账号最近的成功/失败状态，用于「只要有正常账号就判 IP 正常」。 */
-  accountStates: Record<string, { ok: boolean; at: number }>
 }
 
 export interface AssignedAccountRef {
@@ -123,7 +120,6 @@ const DEFAULT_PROBE_URL = "https://xiaohuanxiong.com/"
 const PROBE_TIMEOUT_MS = 10_000
 const MAX_FAILOVER_ATTEMPTS = 3
 const TOKEN_CACHE_TTL_MS = 30_000
-const ACCOUNT_HEALTH_WINDOW_MS = 10 * 60_000
 
 type RaccoonFetchHandler = (
   input: FetchInput,
@@ -206,8 +202,6 @@ function defaultHealth(): RaccoonProxyHealth {
     lastLatencyMs: null,
     lastCheckedAt: null,
     lastError: null,
-    lastSuccessAt: 0,
-    accountStates: {},
   }
 }
 
@@ -467,15 +461,13 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
           ? sortByLoadAsc(healthyProxies.filter((p) => !boundIds.includes(p.id)))
           : []
         const candidates = [primary, ...healthyBound.filter((p) => p.id !== primary.id), ...othersHealthy]
-        if (acc.enabled) {
-          loadCount.set(primary.id, (loadCount.get(primary.id) ?? 0) + 1)
-          assignedByProxy.get(primary.id)?.push({
-            accountId: acc.id,
-            nickname: acc.nickname,
-            bound: true,
-            rebalanced: false,
-          })
-        }
+        loadCount.set(primary.id, (loadCount.get(primary.id) ?? 0) + 1)
+        assignedByProxy.get(primary.id)?.push({
+          accountId: acc.id,
+          nickname: acc.nickname,
+          bound: true,
+          rebalanced: false,
+        })
         byAccountId.set(acc.id, { primary, candidates, mode: "bound" })
         viewMap.set(acc.id, {
           accountId: acc.id,
@@ -493,15 +485,13 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
       if (config.rebalanceOnFailure && healthyProxies.length > 0) {
         const fallback = pickLightest(healthyProxies)!
         const candidates = [fallback, ...sortByLoadAsc(healthyProxies.filter((p) => p.id !== fallback.id))]
-        if (acc.enabled) {
-          loadCount.set(fallback.id, (loadCount.get(fallback.id) ?? 0) + 1)
-          assignedByProxy.get(fallback.id)?.push({
-            accountId: acc.id,
-            nickname: acc.nickname,
-            bound: true,
-            rebalanced: true,
-          })
-        }
+        loadCount.set(fallback.id, (loadCount.get(fallback.id) ?? 0) + 1)
+        assignedByProxy.get(fallback.id)?.push({
+          accountId: acc.id,
+          nickname: acc.nickname,
+          bound: true,
+          rebalanced: true,
+        })
         byAccountId.set(acc.id, { primary: fallback, candidates, mode: "rebalanced" })
         viewMap.set(acc.id, {
           accountId: acc.id,
@@ -559,15 +549,13 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
 
         const effective = config.rebalanceOnFailure ? primary : isProxyHealthy(homeProxy, ts) ? homeProxy : null
         if (effective) {
-          if (acc.enabled) {
-            loadCount.set(effective.id, (loadCount.get(effective.id) ?? 0) + 1)
-            assignedByProxy.get(effective.id)?.push({
-              accountId: acc.id,
-              nickname: acc.nickname,
-              bound: false,
-              rebalanced,
-            })
-          }
+          loadCount.set(effective.id, (loadCount.get(effective.id) ?? 0) + 1)
+          assignedByProxy.get(effective.id)?.push({
+            accountId: acc.id,
+            nickname: acc.nickname,
+            bound: false,
+            rebalanced,
+          })
           const mode: AccountAssignmentMode = rebalanced ? "rebalanced" : "auto"
           byAccountId.set(acc.id, { primary: effective, candidates, mode })
           viewMap.set(acc.id, {
@@ -863,55 +851,24 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
     return getStatus()
   }
 
-  function hasOtherHealthyAccount(h: RaccoonProxyHealth, excludeAccountId: string | undefined, ts: number): boolean {
-    for (const [accId, state] of Object.entries(h.accountStates)) {
-      if (excludeAccountId && accId === excludeAccountId) continue
-      if (state.ok && ts - state.at < ACCOUNT_HEALTH_WINDOW_MS) {
-        return true
-      }
-    }
-    return false
-  }
-
-  function recordSuccess(id: string, latencyMs: number, accountId?: string) {
-    const ts = now()
+  function recordSuccess(id: string, latencyMs: number) {
     const h = healthOf(id)
     h.consecutiveFailures = 0
     h.cooldownUntil = 0
     h.successCount += 1
     h.lastLatencyMs = latencyMs
-    h.lastCheckedAt = new Date(ts).toISOString()
+    h.lastCheckedAt = new Date(now()).toISOString()
     h.lastError = null
-    h.lastSuccessAt = ts
-    if (accountId) {
-      h.accountStates[accountId] = { ok: true, at: ts }
-    }
   }
 
-  function recordFailure(
-    id: string,
-    message: string,
-    opts: { latencyMs?: number; accountId?: string; forceCooldown?: boolean } = {},
-  ): boolean {
-    const ts = now()
+  function recordFailure(id: string, message: string, latencyMs?: number) {
     const h = healthOf(id)
-    h.failureCount += 1
-    if (opts.latencyMs !== undefined) h.lastLatencyMs = opts.latencyMs
-    h.lastCheckedAt = new Date(ts).toISOString()
-    h.lastError = message
-    if (opts.accountId) {
-      h.accountStates[opts.accountId] = { ok: false, at: ts }
-    }
-    // 只有「能明确归因到某个账号」的失败，才允许因同 IP 其他账号正常而豁免冷却；
-    // accountId 为空代表无法归因的通用代理失败，不能拿其他账号的健康状态替它兜底。
-    if (!opts.forceCooldown && opts.accountId && hasOtherHealthyAccount(h, opts.accountId, ts)) {
-      h.consecutiveFailures = 0
-      h.cooldownUntil = 0
-      return false
-    }
     h.consecutiveFailures += 1
-    h.cooldownUntil = ts + config.cooldownMs
-    return true
+    h.failureCount += 1
+    h.cooldownUntil = now() + config.cooldownMs
+    if (latencyMs !== undefined) h.lastLatencyMs = latencyMs
+    h.lastCheckedAt = new Date(now()).toISOString()
+    h.lastError = message
   }
 
   async function testProxy(id: string) {
@@ -924,18 +881,14 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
         probeUrl,
         { method: "HEAD", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) },
         parsed,
-        {
-          connectTimeoutMs: PROBE_TIMEOUT_MS,
-          responseHeaderTimeoutMs: PROBE_TIMEOUT_MS,
-          readIdleTimeoutMs: PROBE_TIMEOUT_MS,
-        },
+        { connectTimeoutMs: PROBE_TIMEOUT_MS, readIdleTimeoutMs: PROBE_TIMEOUT_MS },
       )
       await response.body?.cancel().catch(() => {})
       const latencyMs = Math.max(0, now() - startedAt)
       if (response.status === 407 || response.status >= 500) {
         const msg =
           response.status === 407 ? "代理认证失败（HTTP 407）" : `代理探测返回异常状态（HTTP ${response.status}）`
-        recordFailure(id, msg, { latencyMs, forceCooldown: true })
+        recordFailure(id, msg, latencyMs)
         return { id, ok: false, status: response.status, latencyMs, error: msg }
       }
       recordSuccess(id, latencyMs)
@@ -943,7 +896,7 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
     } catch (error) {
       const latencyMs = Math.max(0, now() - startedAt)
       const msg = errorMessage(error)
-      recordFailure(id, msg, { latencyMs, forceCooldown: true })
+      recordFailure(id, msg, latencyMs)
       return { id, ok: false, latencyMs, error: msg }
     }
   }
@@ -1049,26 +1002,19 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
       try {
         parsed = parseProxyUrl(entry.url)
       } catch (err) {
-        recordFailure(entry.id, errorMessage(err), { accountId, forceCooldown: true })
+        recordFailure(entry.id, errorMessage(err))
         lastError = err
         continue
       }
       const startedAt = now()
       try {
         const response = await transport(input, init, parsed)
-        const latencyMs = Math.max(0, now() - startedAt)
         if (response.status === 407) {
           await response.body?.cancel().catch(() => {})
-          recordFailure(entry.id, "代理认证失败（HTTP 407）", { latencyMs, accountId, forceCooldown: true })
-          lastError = new Error("代理认证失败（HTTP 407）")
-          continue
+          throw new Error("代理认证失败（HTTP 407）")
         }
-        // 收到上游 HTTP 响应说明代理链路已通：
-        // - 2xx/3xx/4xx（含 429 账号限流）：记为代理成功（仅 2xx/3xx/非 429 计入该账号正常状态）；
-        // - 5xx（如 502 账号失效）：属于账号或上游服务端异常，绝不因此将代理 IP 判死冷却。
         if (response.status < 500) {
-          const accountHealthy = response.status !== 429 && response.status !== 401 && response.status !== 403
-          recordSuccess(entry.id, latencyMs, accountHealthy ? accountId : undefined)
+          recordSuccess(entry.id, Math.max(0, now() - startedAt))
           const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
           options.onRaccoonSuccess?.({ accountId, url })
         }
@@ -1076,16 +1022,10 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
       } catch (error) {
         if (isAbortError(error, init?.signal)) throw error
         const msg = errorMessage(error)
-        const cooled = recordFailure(entry.id, msg, { latencyMs: Math.max(0, now() - startedAt), accountId })
-        if (cooled) {
-          options.logger?.warn?.(
-            `[raccoon-proxy] 代理 ${maskProxyUrl(entry.url)} 请求失败，已冷却 ${Math.round(config.cooldownMs / 1000)}s：${msg}`,
-          )
-        } else {
-          options.logger?.warn?.(
-            `[raccoon-proxy] 代理 ${maskProxyUrl(entry.url)} 单账号请求异常（该 IP 下仍有其他正常账号，保持健康）：${msg}`,
-          )
-        }
+        recordFailure(entry.id, msg, Math.max(0, now() - startedAt))
+        options.logger?.warn?.(
+          `[raccoon-proxy] 代理 ${maskProxyUrl(entry.url)} 请求失败，已冷却 ${Math.round(config.cooldownMs / 1000)}s：${msg}`,
+        )
         lastError = error
       }
     }

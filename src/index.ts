@@ -24,9 +24,14 @@ import { createCallerGate } from "./modules/caller-gate/caller-gate.service.ts"
 import { createUpstreamKeyReader } from "./modules/gateway/gateway-key.service.ts"
 import { resolvePort, resolveHost, resolveProxyGateway, resolveAdminAuth } from "./config/env.ts"
 
-const host = await createHost()
 const port = resolvePort()
 const bind = resolveHost()
+const shown = bind === "0.0.0.0" ? "127.0.0.1" : bind
+// 桌面启动器从日志里第一条 http:// 取窗口首页；插件网关会先打印自己的 8326 地址，
+// 所以管理界面地址必须在 createHost() 之前落盘。
+console.log(`[codearts2api] 管理界面 http://${shown}:${port}/admin`)
+
+const host = await createHost()
 const proxyGateway = resolveProxyGateway()
 
 // >>> caller-gate
@@ -49,8 +54,6 @@ await new Promise((resolve, reject) => {
   server.listen(port, bind)
 })
 
-const shown = bind === "0.0.0.0" ? "127.0.0.1" : bind
-console.log(`[codearts2api] 管理界面 http://${shown}:${port}/admin`)
 console.log(`[codearts2api] state home: ${host.home}`)
 console.log(`[codearts2api] 已注册路由: ${[...host.routes.keys()].join(", ") || "（无）"}`)
 if (proxyGateway) console.log(`[codearts2api] /v1/* 已反代到本机插件网关（PROXY_GATEWAY=0 可关闭）`)
@@ -88,6 +91,5 @@ async function shutdown(signal) {
 
 process.once("SIGINT", () => void shutdown("SIGINT"))
 process.once("SIGTERM", () => void shutdown("SIGTERM"))
-// Windows 没有真正的 SIGTERM/SIGINT 可发给「非控制台组」的子进程：
-// 桌面版启动器（build\launcher）用它来优雅关闭，见 GenerateConsoleCtrlEvent。
+// Windows 上启动器关窗发的是 CTRL_BREAK，Node 收到的是 SIGBREAK。
 process.once("SIGBREAK", () => void shutdown("SIGBREAK"))

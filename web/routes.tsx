@@ -6,12 +6,20 @@ import OverviewPage from "./pages/overview/index"
 
 const CallersPage = lazy(() => import("./pages/callers/index"))
 const ChannelsPage = lazy(() => import("./pages/channels/index"))
+const Astudio2Page = lazy(() => import("./pages/astudio2/index"))
+const LingxiPage = lazy(() => import("./pages/lingxi/index"))
+const KukuPage = lazy(() => import("./pages/kuku/index"))
+const DumatePage = lazy(() => import("./pages/dumate/index"))
 
 export const routes: RouteObject[] = [
   { path: "/", element: <Navigate to="/overview" replace /> },
   { path: "/overview", element: <OverviewPage /> },
   { path: "/channels", element: <ChannelsPage /> },
   { path: "/callers", element: <CallersPage /> },
+  { path: "/astudio2", element: <Astudio2Page /> },
+  { path: "/lingxi", element: <LingxiPage /> },
+  { path: "/kuku", element: <KukuPage /> },
+  { path: "/dumate", element: <DumatePage /> },
   { path: "/settings", element: <Navigate to="/channels?openSettings=network" replace /> },
   { path: "*", element: <Navigate to="/overview" replace /> },
 ]

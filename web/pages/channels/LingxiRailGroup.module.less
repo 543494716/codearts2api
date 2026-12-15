@@ -1,0 +1,39 @@
+.group {
+  /* 与上游 .dim-jh-railGroup 一致的分组间距由上游样式提供。 */
+}
+
+.row {
+  /* 单个渠道行，沿用上游 .dim-jh-providerRow 的布局。 */
+}
+
+.button {
+  /* 渠道按钮，沿用上游 .dim-jh-provider 的尺寸与选中态。 */
+}
+
+.logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #ff7a45, #ff4d6d);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+}
+
+.panelHost {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--c2a-bg);
+  box-sizing: border-box;
+}
+
+/* 灵犀选中时隐藏上游主面板的原有内容，只留注入的面板。 */
+:global(main.dim-jh-panel).mainActive > :not([data-c2a-lingxi="panel"]) {
+  display: none !important;
+}
