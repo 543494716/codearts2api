@@ -1,4 +1,5 @@
 import { DUMATE_ENDPOINTS } from "../shared/constants.ts"
+import { appendParallelCheckin } from "../../parallel-kit/checkin-log.ts"
 import type { CheckinBoard, CheckinResult, CheckinTask } from "../shared/types.ts"
 import type { AccountService } from "./accounts.ts"
 import type { Logger } from "./logger.ts"
@@ -65,7 +66,7 @@ export class CheckinService {
    * 幂等：重复调用时上游对已完成的签到/任务返回业务错误，这里只把它记成备注，
    * 不会虚报积分。
    */
-  async claim(accountId: string, signal?: AbortSignal): Promise<CheckinResult> {
+  async claim(accountId: string, signal?: AbortSignal, mode: "manual" | "auto" = "manual"): Promise<CheckinResult> {
     const account = this.deps.accounts.require(accountId)
     const result: CheckinResult = {
       accountId: account.id,
@@ -75,7 +76,23 @@ export class CheckinService {
       claimed: [],
       error: "",
     }
-    const auth = this.deps.accounts.authOf(account)
+    let auth
+    try {
+      auth = this.deps.accounts.authOf(account)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      appendParallelCheckin({
+        channel: "dumate",
+        channelName: "百度搭子",
+        accountId: account.id,
+        accountName: account.name,
+        mode,
+        state: "error",
+        message,
+        points: 0,
+      })
+      throw error
+    }
     const notes: string[] = []
 
     // 1) 每日签到
@@ -144,6 +161,17 @@ export class CheckinService {
         : (notes[0] ?? "今天已领过")
     this.deps.store.recordCheckin(account.id, { day, result: summary, delta: result.pointsDelta, at: Date.now() })
     this.deps.store.updateAccount(account.id, { lastClaimAt: Date.now(), statusNote: summary })
+    const failed = notes.some((note) => /失败|异常|超时|timeout|network|fetch|errno=|HTTP [45]\d\d/i.test(note))
+    appendParallelCheckin({
+      channel: "dumate",
+      channelName: "百度搭子",
+      accountId: account.id,
+      accountName: account.name,
+      mode,
+      state: result.claimed.length > 0 ? "done" : failed ? "error" : "skipped",
+      message: summary,
+      points: result.pointsDelta,
+    })
     this.deps.log.info("签到完成", { account: account.name, delta: result.pointsDelta, claimed: result.claimed })
     return result
   }

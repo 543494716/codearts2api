@@ -8,6 +8,8 @@ import { CreditsStaleBadge } from "./CreditsStaleBadge"
 import { LingxiRailGroup } from "./LingxiRailGroup"
 import { KukuRailGroup } from "./KukuRailGroup"
 import { DumateRailGroup } from "./DumateRailGroup"
+import { ParallelRailGroup } from "./ParallelRailGroup"
+import { PARALLEL_CHANNEL_ORDER } from "../parallel/channels"
 import { DoubaoCookieGuide } from "./DoubaoCookieGuide"
 import { MobileProviderPicker } from "./MobileProviderPicker"
 import { ModelsPanelHost } from "./ModelsPanelHost"
@@ -52,6 +54,9 @@ export default function ChannelsPage() {
       <LingxiRailGroup />
       <KukuRailGroup />
       <DumateRailGroup />
+      {PARALLEL_CHANNEL_ORDER.map((channel) => (
+        <ParallelRailGroup key={channel} channel={channel} />
+      ))}
       <DoubaoCookieGuide />
       <RaccoonProxyPool />
       <CreditsStaleBadge />

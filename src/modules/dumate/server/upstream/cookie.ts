@@ -101,7 +101,9 @@ export function hasAuthCookie(cookie: string): boolean {
  * console 域，此时调 `/api/dumate/*` 一律 401（缺会话 Cookie）。
  */
 export function hasConsoleSession(cookie: string): boolean {
-  return cookieValue(cookie, DUMATE_SESSION_COOKIE) !== "" || cookieValue(cookie, `${DUMATE_SESSION_COOKIE}_BFESS`) !== ""
+  return (
+    cookieValue(cookie, DUMATE_SESSION_COOKIE) !== "" || cookieValue(cookie, `${DUMATE_SESSION_COOKIE}_BFESS`) !== ""
+  )
 }
 
 /** 拼好的 Cookie 头里实际带了几项（面板展示用，不泄露值）。 */

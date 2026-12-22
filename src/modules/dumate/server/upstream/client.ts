@@ -121,7 +121,10 @@ export class DumateClient {
     const out = [base]
     try {
       const host = new URL(base).hostname
-      if (DUMATE_PROD_WEB_HOSTS.includes(host as (typeof DUMATE_PROD_WEB_HOSTS)[number]) && base !== DUMATE_WEB_FALLBACK) {
+      if (
+        DUMATE_PROD_WEB_HOSTS.includes(host as (typeof DUMATE_PROD_WEB_HOSTS)[number]) &&
+        base !== DUMATE_WEB_FALLBACK
+      ) {
         out.push(DUMATE_WEB_FALLBACK)
       }
     } catch {
@@ -373,7 +376,12 @@ export class DumateClient {
         return false
       }
       if (!isRecord(parsed)) return false
-      return parsed["error"] === "forbidden" && parsed["code"] === undefined && parsed["message"] === undefined && parsed["msg"] === undefined
+      return (
+        parsed["error"] === "forbidden" &&
+        parsed["code"] === undefined &&
+        parsed["message"] === undefined &&
+        parsed["msg"] === undefined
+      )
     }
     return method === "GET" && status === 200 && text.trim() === ""
   }

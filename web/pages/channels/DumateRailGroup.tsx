@@ -9,11 +9,9 @@ import { createPortal } from "react-dom"
 
 import DumatePanel from "../dumate/DumatePanel"
 import styles from "./DumateRailGroup.module.less"
+import { setMainActive } from "./rail-utils"
 
 const PROVIDER = "dumate"
-
-/** 首次挂载时 main 的原始类名（不含任何渠道的 module 哈希）。 */
-let mainBaseClass: string | null = null
 
 export function DumateRailGroup() {
   const [panelHost, setPanelHost] = useState<HTMLElement | null>(null)
@@ -29,10 +27,7 @@ export function DumateRailGroup() {
     const main = document.querySelector<HTMLElement>("main.dim-jh-panel")
     if (panel) panel.style.display = value ? "" : "none"
     if (main) {
-      // 重置为「原始类名 + 本渠道选中态」：各渠道的 .mainActive 是各自的 module 哈希，
-      // 两套规则会互相把对方面板藏掉，只能由最后点的那方独占。
-      mainBaseClass ??= main.className
-      main.className = value ? `${mainBaseClass} ${styles.mainActive}` : mainBaseClass
+      setMainActive(main, styles.mainActive, value)
       main.style.position = value ? "relative" : ""
     }
     if (value) {
@@ -139,7 +134,7 @@ export function DumateRailGroup() {
           "click",
           (event) => {
             const target = event.target as HTMLElement
-            if (target.closest("[data-c2a-dumate]")) return
+            if (target.closest('[data-c2a-dumate="row"]')) return
             if (target.closest("button.dim-jh-provider") && activeRef.current) apply(false)
           },
           true,
@@ -159,7 +154,7 @@ export function DumateRailGroup() {
       const main = document.querySelector<HTMLElement>("main.dim-jh-panel")
       if (main) {
         main.style.position = ""
-        if (activeRef.current) main.className = "dim-jh-panel"
+        if (activeRef.current) main.classList.remove(styles.mainActive)
       }
     }
   }, [])

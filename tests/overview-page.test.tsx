@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import assert from "node:assert/strict"
 
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, test, vi } from "vite-plus/test"
 
 const { hookState } = vi.hoisted(() => ({ hookState: { current: {} as any } }))
@@ -49,6 +49,22 @@ function snapshot() {
   }
 }
 
+const EMPTY_PARALLEL_CHECKIN = {
+  generatedAt: new Date().toISOString(),
+  today: "2026-12-18",
+  summary: {
+    total: 0,
+    todayTotal: 0,
+    todayManual: 0,
+    todayAuto: 0,
+    todayDone: 0,
+    todayError: 0,
+    todaySkipped: 0,
+    channels: [],
+  },
+  records: [],
+}
+
 beforeEach(() => {
   hookState.current = {
     snapshot: snapshot(),
@@ -58,9 +74,25 @@ beforeEach(() => {
     refreshing: false,
     refresh: vi.fn(),
   }
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (url.includes("/admin/api/parallel-checkin")) {
+        return new Response(JSON.stringify(EMPTY_PARALLEL_CHECKIN), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    }),
+  )
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 test("首次加载显示可识别的总览骨架状态", () => {
   hookState.current.snapshot = null
@@ -99,6 +131,90 @@ test("渠道余额查询失败时在对应账号行显示错误", () => {
   hookState.current.snapshot = data
   render(<Overview />)
   assert.ok(screen.getByText("余额接口超时"))
+})
+
+test("平行渠道签到卡片：展示手动/自动签到记录与今日统计", async () => {
+  const now = Date.now()
+  const payload = {
+    generatedAt: new Date(now).toISOString(),
+    today: "2026-12-18",
+    summary: {
+      total: 3,
+      todayTotal: 3,
+      todayManual: 1,
+      todayAuto: 2,
+      todayDone: 2,
+      todayError: 1,
+      todaySkipped: 0,
+      channels: ["lingxi", "kroworkcn", "quwork2"],
+    },
+    records: [
+      {
+        id: "rec-1",
+        at: now,
+        day: "2026-12-18",
+        channel: "quwork2",
+        channelName: "QuWork",
+        accountId: "qw-1",
+        accountName: "QuWork账号",
+        mode: "manual",
+        state: "error",
+        message: "QuWork 返回 HTTP 502",
+        points: 0,
+      },
+      {
+        id: "rec-2",
+        at: now - 60_000,
+        day: "2026-12-18",
+        channel: "kroworkcn",
+        channelName: "KroWork 国内版",
+        accountId: "kr-1",
+        accountName: "国内版账号",
+        mode: "auto",
+        state: "done",
+        message: "已领取 10 积分",
+        points: 10,
+      },
+      {
+        id: "rec-3",
+        at: now - 120_000,
+        day: "2026-12-18",
+        channel: "lingxi",
+        channelName: "灵犀",
+        accountId: "lx-1",
+        accountName: "灵犀账号",
+        mode: "manual",
+        state: "done",
+        message: "签到成功，+5 智点",
+        points: 5,
+      },
+    ],
+  }
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (url.includes("/admin/api/parallel-checkin")) {
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    }),
+  )
+  render(<Overview />)
+  assert.ok(screen.getByRole("heading", { name: "平行渠道签到", level: 2 }))
+  await waitFor(() => assert.ok(screen.getByText("QuWork账号")))
+  assert.ok(screen.getByText("KroWork 国内版"))
+  assert.ok(screen.getByText("灵犀账号"))
+  assert.ok(screen.getAllByText("手动").length >= 2)
+  assert.ok(screen.getAllByText("自动").length >= 1)
+  assert.ok(screen.getAllByText("成功").length >= 1)
+  assert.ok(screen.getAllByText("失败").length >= 1)
+  assert.ok(screen.getByText("QuWork 返回 HTTP 502"))
+  assert.ok(screen.getAllByText(/已领取 10 积分/).length >= 1)
+  assert.ok(screen.getAllByText(/签到成功，\+5 智点/).length >= 1)
 })
 
 test("后台刷新保留快照并显示轻量状态，不重复播报", () => {

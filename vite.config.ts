@@ -45,6 +45,9 @@ export default defineConfig({
       "/admin/callers/api": "http://127.0.0.1:8080",
       "/admin/dashboard/api": "http://127.0.0.1:8080",
       "/admin/models/api": "http://127.0.0.1:8080",
+      // 插件市场：REST + 插件面板脚本（后者不走代理的话会被 SPA 回退成 index.html）
+      "/admin/plugins/api": "http://127.0.0.1:8080",
+      "/admin/plugins/client": "http://127.0.0.1:8080",
       // 回调修复：重放接口 + 中继（/relay/<port>/...）
       "/admin/oauth-relay": "http://127.0.0.1:8080",
       "/relay": "http://127.0.0.1:8080",
@@ -70,6 +73,8 @@ export default defineConfig({
       "coverage/**",
       "data/**",
       "attachments/**",
+      // vendor/ 是原样搬进来的第三方运行时（内置 pnpm），改了就不是原来那份了。
+      "vendor/**",
       // 文档/配置/脚本不参与代码格式化：
       "**/*.md",
       "**/*.yml",
@@ -83,7 +88,16 @@ export default defineConfig({
   // Lint（Oxlint）：忽略产物/依赖；src 后端与新前端都在检查范围内。
   // Lint（Oxlint，非类型感知）：只做语法/风格规则；类型检查交给独立的 `pnpm run typecheck`（tsc，覆盖 web）。
   lint: {
-    ignorePatterns: ["dist/**", "dist-server/**", "node_modules/**", "coverage/**", "data/**", "attachments/**"],
+    ignorePatterns: [
+      "dist/**",
+      "dist-server/**",
+      "node_modules/**",
+      "coverage/**",
+      "data/**",
+      "attachments/**",
+      // 第三方运行时原样引入，不适用本仓库风格规则。
+      "vendor/**",
+    ],
   },
   // 测试统一用 Vitest（vp test）。tests 在仓库根，用 ../tests 从 web 根指过去。
   test: {

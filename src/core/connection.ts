@@ -62,6 +62,32 @@ export function createConnection() {
         throw new Error("connection.rpc.call 在本宿主中不可用（它属于 GUI 客户端侧）")
       },
     },
+    /**
+     * 插件的「这个请求该不该拒绝」查询：**一律放行**（返回 `undefined`）。
+     *
+     * ## 为什么不是返回 403
+     *
+     * 插件用它挡 DNS 重绑定 / 未登录访问（DSH 的插件路由不经过它的登录校验）。
+     * 本宿主里插件路由挂在**同一把管理密钥**后面（`adminGuard`），鉴权判定权
+     * 只应有一处 —— 这里再判一次等于出现两套规则，症状是「面板在 DSH 能用、
+     * 在这里全是 403」，且日志里看不出是哪一层拒的。
+     *
+     * ⚠️ 也别去掉这个方法：插件常见的写法是
+     * `if (typeof connection.requestRejection === 'function') … else 只放行回环`，
+     * 缺了它插件会退化成「只允许 127.0.0.1」—— 通过局域网 / 反代访问时面板就空了。
+     */
+    requestRejection() {
+      return undefined
+    },
+    /**
+     * 新版 DSH 的 `admit()`：返回 `{ peer }` 即视为放行。
+     *
+     * 与 `requestRejection` 同理，只表达「宿主这边没有额外拒绝理由」，
+     * 真正的鉴权在 `adminGuard`。
+     */
+    admit() {
+      return { peer: { local: true } }
+    },
   }
 
   /**

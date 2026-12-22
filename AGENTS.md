@@ -31,7 +31,7 @@
 
 ### 宿主依赖面
 
-上游插件的入口是 `apply(ctx)`，宿主依赖面只有这五个服务 —— 把它们就位后即可直接
+上游插件的入口是 `apply(ctx)`，宿主依赖面只有这六个服务 —— 把它们就位后即可直接
 `ctx.plugin()` 装载：
 
 | 服务          | 本项目怎么做                                      | 为什么                                                                                             |
@@ -40,7 +40,13 @@
 | `attachments` | **复用官方** `@deepseek-ai/dsh-attachment-local`  | 图片输入的地基（入站落盘 + 出站内联）。插件用 `ctx.get` 取它，**缺了不报错**、只静默失去图片能力   |
 | `commands`    | 空对象                                            | 插件把它列在 `inject` 里但代码零调用；缺了会永久 pending                                           |
 | `connection`  | 自实现注册表（`src/core/connection.ts`）               | Jet Hub 管理端点经此接入，请求原样透传                                                             |
+| `webServer`   | 自实现注册表（`src/core/web-server.ts`）               | 插件自带的面板/状态接口（`dsh-checkin-all` 的 `/api-dsh-checkin-all/*`）经此挂出                       |
 | `llm`         | **真实** `@deepseek-ai/dsh-llm` 的 `LlmRuntime`   | 网关与各渠道适配器都通过它发请求，不能替身                                                         |
+
+> ⚠️ `webServer` 缺了**不报错、也不 pending**，只表现为「插件面板能打开但所有数据都是空的」：
+> 面板里的 `fetch` 全打到本服务的 404，于是状态显示成「已关闭 / 还没有可显示的服务」。
+> 路由由插件自己命名，所以 `src/server.ts` 只能在根路径上**先问是否命中再鉴权**地转发
+> （见该处注释），不能整体套 `adminGuard`。
 
 > ⚠️ 凭据服务**必须走 `ctx.plugin()`**，不能 `new LocalCredentialProvider(...)`：载入既有
 > 凭据的逻辑在它的 `[Service.init]` 生成器里，只有被 cordis 当作插件装载时才会执行 ——

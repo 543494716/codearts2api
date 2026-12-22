@@ -121,6 +121,71 @@ test("备份导出 → 导入往返保持一致", async (t) => {
   assert.equal(listed.value.accounts[0].id, "codearts-ROUND01")
 })
 
+test("Jet Hub 备份/导出同步覆盖全部平行渠道，并可合并导入", async (t) => {
+  const app = await startTestApp()
+  t.onTestFinished(() => app.close())
+
+  const parallelKeys = ["astudio2", "lingxi", "kuku", "dumate", "kroworkcn", "krowork", "kbot", "quwork2"]
+  const imported = await rpc(app.origin, "backup.import", {
+    mode: "merge",
+    payload: {
+      format: "dsh-codearts-auth/backup",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      credentials: {},
+      accounts: [],
+      disabledModels: {},
+      permanentLocks: {},
+      kroworkcn: {
+        format: "krowork/accounts",
+        version: 1,
+        region: "cn",
+        accounts: [{ name: "K国内", enabled: true, key: "tok-cn", userId: "u-cn", deviceId: "d-cn" }],
+      },
+      krowork: {
+        format: "krowork/accounts",
+        version: 1,
+        region: "global",
+        accounts: [{ name: "K国际", enabled: true, key: "tok-gl", userId: "u-gl", deviceId: "d-gl" }],
+      },
+      kbot: {
+        format: "kbot/accounts",
+        version: 1,
+        accounts: [
+          { name: "KB", enabled: true, nickname: "KB", userId: "u-kb", utdId: "utd-kb", kpsWg: "k", signWg: "s", vcode: "v" },
+        ],
+      },
+      quwork2: {
+        format: "quwork2/accounts",
+        version: 1,
+        accounts: [{ name: "QW", enabled: true, llmToken: "llm", accessToken: "acc", userId: "u-qw" }],
+      },
+    },
+  })
+  assert.equal(imported.ok, true, `平行渠道合并导入应成功：${JSON.stringify(imported)}`)
+  assert.ok(imported.value.kroworkcn, "导入结果应包含 kroworkcn")
+  assert.ok(imported.value.kbot, "导入结果应包含 kbot")
+  assert.ok(imported.value.quwork2, "导入结果应包含 quwork2")
+
+  const exported = await rpc(app.origin, "backup.export", {})
+  assert.equal(exported.ok, true)
+  const payload = exported.value.payload as Record<string, any>
+  for (const key of parallelKeys) {
+    assert.ok(payload[key] && typeof payload[key] === "object", `Jet Hub 备份/导出缺少平行渠道：${key}`)
+  }
+  assert.equal(payload.kroworkcn.accounts[0].name, "K国内")
+  assert.equal(payload.krowork.accounts[0].name, "K国际")
+  assert.equal(payload.kbot.accounts[0].name, "KB")
+  assert.equal(payload.quwork2.accounts[0].name, "QW")
+
+  // 指定账号导出时（accountIds 只筛选上游账号），平行渠道仍应完整同步导出
+  const selected = await rpc(app.origin, "backup.export", { accountIds: [] })
+  assert.equal(selected.ok, true)
+  for (const key of parallelKeys) {
+    assert.ok(selected.value.payload[key] && typeof selected.value.payload[key] === "object", `选中导出缺少平行渠道：${key}`)
+  }
+})
+
 test("网关：默认开启并真的在监听", async (t) => {
   const app = await startTestApp()
   t.onTestFinished(() => app.close())

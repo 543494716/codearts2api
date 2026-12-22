@@ -4,6 +4,7 @@ import { isUsable, type StateStore, type StoredAccount } from "./store/state.ts"
 import { localDayKey, maskSecret, randomId, truncate } from "./util.ts"
 import { bareModel, LingxiError, type LingxiAuth, type LingxiClient } from "./upstream/client.ts"
 import { fallbackUid, parseCookieLine } from "./upstream/cookie.ts"
+import { appendParallelCheckin } from "../../parallel-kit/checkin-log.ts"
 
 export interface ImportOutcome {
   account: AccountPublic
@@ -199,7 +200,7 @@ export class AccountService {
   }
 
   /** 签到：余额前后差值即本次所得智点。 */
-  async checkin(id: string): Promise<CheckinResult> {
+  async checkin(id: string, mode: "manual" | "auto" = "manual"): Promise<CheckinResult> {
     const account = this.accountOrThrow(id)
     const auth = this.authFor(account)
     let before = account.credits
@@ -221,10 +222,30 @@ export class AccountService {
         lastCheckedAt: now,
       })
       this.store.recordCheckin(id, { day: localDayKey(), result: "ok", delta, at: now })
+      appendParallelCheckin({
+        channel: "lingxi",
+        channelName: "灵犀",
+        accountId: id,
+        accountName: account.name,
+        mode,
+        state: "done",
+        message: delta > 0 ? `签到成功，+${delta} 智点` : "今日已签到",
+        points: delta,
+      })
       return { accountId: id, name: account.name, credits: after, creditsDelta: delta, error: "" }
     } catch (error) {
       const message = truncate(error instanceof Error ? error.message : String(error), 200)
       this.store.recordCheckin(id, { day: localDayKey(), result: "fail", delta: 0, at: Date.now() })
+      appendParallelCheckin({
+        channel: "lingxi",
+        channelName: "灵犀",
+        accountId: id,
+        accountName: account.name,
+        mode,
+        state: "error",
+        message,
+        points: 0,
+      })
       if (error instanceof LingxiError && error.code === "auth_invalid") this.markInvalid(id, message)
       return { accountId: id, name: account.name, credits: before, creditsDelta: 0, error: message }
     }

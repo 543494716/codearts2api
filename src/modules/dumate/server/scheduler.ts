@@ -80,7 +80,7 @@ export class Scheduler {
     for (const account of this.store.accounts) {
       if (!account.enabled) continue
       if (this.store.checkinFor(account.id)?.day === day) continue
-      const result = await this.checkin.claim(account.id)
+      const result = await this.checkin.claim(account.id, undefined, "auto")
       if (result.error === "") {
         logger.info("签到成功", { account: result.name, delta: result.pointsDelta, points: result.points })
       } else {

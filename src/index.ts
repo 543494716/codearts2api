@@ -80,6 +80,26 @@ async function shutdown(signal) {
   force.unref?.()
 
   await new Promise<void>((resolve) => server.close(() => resolve()))
+  // 先停用户插件：它们的 apply() 可能起了定时器/子进程，dispose 掉才能让进程真正退出。
+  try {
+    // `pluginMarket` 是 server.ts 挂到 host 上的可选字段（类型未声明，故走 any）：
+    // 它属于 HTTP 装配层，不该让 host.ts 反过来依赖插件市场模块。
+    await (host as any).pluginMarket?.stop?.()
+  } catch (error) {
+    console.error(`[codearts2api] 插件市场清理失败：${String(error)}`)
+  }
+  try {
+    // 新增平行渠道（KroWork / KBot / QuWork）停掉定时器并把状态落盘。
+    for (const channel of (host as any).extraChannels ?? []) {
+      try {
+        await channel?.stop?.()
+      } catch (error) {
+        console.error(`[codearts2api] 平行渠道清理失败：${String(error)}`)
+      }
+    }
+  } catch {
+    /* ignore */
+  }
   try {
     await host.close()
   } catch (error) {

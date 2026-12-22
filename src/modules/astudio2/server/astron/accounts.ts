@@ -23,6 +23,7 @@ import {
   type PointsBalance,
 } from "./types.ts"
 import { localDayKey, normalizeUid, truncate } from "../util.ts"
+import { appendParallelCheckin } from "../../../parallel-kit/checkin-log.ts"
 
 const CLAIMABLE_POPUPS = new Set(["DAILY_REWARD_DIALOG", "NEW_USER_DIALOG", "CLIENT_DOWNLOAD_REWARD_DIALOG"])
 
@@ -378,12 +379,27 @@ export class AccountService {
     return updated ?? account
   }
 
-  async checkin(id: string): Promise<CheckinResult> {
+  async checkin(id: string, mode: "manual" | "auto" = "manual"): Promise<CheckinResult> {
     const account = this.store.account(id)
     if (account === undefined) throw new Error("账号不存在")
     const session = this.sessionFor(account)
     const settings = this.store.settings
     const name = account.nickname || account.name || account.accountId
+    const logCheckin = (
+      state: "done" | "skipped" | "blocked" | "unknown" | "error",
+      message: string,
+      points = 0,
+    ) =>
+      appendParallelCheckin({
+        channel: "astudio2",
+        channelName: "AStudio",
+        accountId: id,
+        accountName: name,
+        mode,
+        state,
+        message,
+        points,
+      })
     const result: CheckinResult = {
       accountId: account.id,
       name,
@@ -402,6 +418,7 @@ export class AccountService {
         this.store.updateAccount(id, { statusNote: "账号已被封禁", enabled: false })
         result.error = "账号已被封禁"
         await this.record(account, "签到", "failed", result.error)
+        logCheckin("error", result.error)
         return result
       }
       result.actions.push("每日登录")
@@ -411,6 +428,7 @@ export class AccountService {
       await this.record(account, "签到", "failed", result.error)
       if (isSessionExpired(error))
         this.store.updateAccount(id, { sessionOk: false, statusNote: "会话已失效，请重新登录" })
+      logCheckin("error", result.error)
       return result
     }
 
@@ -478,6 +496,14 @@ export class AccountService {
       }
     } catch (error: unknown) {
       result.error = truncate(messageOf(error), 300)
+    }
+    const label = result.actions.join("、") || "已签到"
+    if (result.error !== "") {
+      logCheckin("error", result.error, result.pointsDelta)
+    } else if (result.actions.length > 0 && result.pointsDelta === 0) {
+      logCheckin("skipped", `${label}（积分无变化，可能今日已领）`, result.pointsDelta)
+    } else {
+      logCheckin("done", result.pointsDelta > 0 ? `${label}，+${result.pointsDelta} 积分` : label, result.pointsDelta)
     }
     return result
   }

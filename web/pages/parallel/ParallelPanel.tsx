@@ -1,0 +1,965 @@
+/** 新增 5 个平行渠道统一管理面板：按旧平行渠道（dumate / lingxi）的分页与卡片/表格排版。 */
+import { useCallback, useEffect, useState } from "react"
+
+import {
+  createParallelApi,
+  type ParallelAccount,
+  type ParallelEndpoint,
+  type ParallelModel,
+  type ParallelSystem,
+} from "../../api/parallel"
+import { PARALLEL_CHANNELS } from "./channels"
+import { ParallelAccounts, formatBalance } from "./ParallelAccounts"
+import { ParallelCheckin } from "./ParallelCheckin"
+import { ParallelLogin } from "./ParallelLogin"
+import { ParallelModels } from "./ParallelModels"
+import styles from "./ParallelPanel.module.less"
+
+type Tab = "overview" | "accounts" | "models" | "checkin" | "settings"
+
+function asObj(value: unknown): Record<string, any> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, any>) : {}
+}
+
+function fmtTime(value: number): string {
+  if (value <= 0) return "—"
+  return new Date(value).toLocaleString("zh-CN", { hour12: false })
+}
+
+function fmtNum(value: unknown): string {
+  const num = Number(value)
+  return Number.isFinite(num) ? num.toLocaleString("zh-CN", { maximumFractionDigits: 2 }) : "—"
+}
+
+interface ProxyFormState {
+  enabled: boolean
+  type: string
+  host: string
+  port: number
+  username: string
+  password: string
+}
+
+function asProxyForm(value: unknown): ProxyFormState {
+  const raw = asObj(value)
+  const port = Number(raw.port)
+  return {
+    enabled: raw.enabled === true,
+    type: typeof raw.type === "string" && raw.type !== "" ? raw.type : "http",
+    host: typeof raw.host === "string" ? raw.host : "",
+    port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 7890,
+    username: typeof raw.username === "string" ? raw.username : "",
+    password: typeof raw.password === "string" ? raw.password : "",
+  }
+}
+
+function proxySummaryOf(proxy: ProxyFormState): string {
+  if (proxy.host.trim() === "") return "未填写代理地址"
+  return `${proxy.type}://${proxy.host.trim()}:${proxy.port}`
+}
+
+export function ParallelPanel({ channel }: { channel: string }) {
+  const ui = PARALLEL_CHANNELS[channel]
+  const [api] = useState(() => createParallelApi(ui.slug))
+  const tabs: { key: Tab; label: string }[] = [
+    { key: "overview", label: "概览" },
+    { key: "accounts", label: "账号" },
+    { key: "models", label: "模型" },
+    ...(ui.checkin ? [{ key: "checkin" as Tab, label: "签到" }] : []),
+    { key: "settings", label: "设置" },
+  ]
+
+  const [tab, setTab] = useState<Tab>("overview")
+  const [system, setSystem] = useState<ParallelSystem | null>(null)
+  const [endpoint, setEndpoint] = useState<ParallelEndpoint | null>(null)
+  const [accounts, setAccounts] = useState<ParallelAccount[]>([])
+  const [selectedId, setSelectedId] = useState("")
+  const [models, setModels] = useState<ParallelModel[]>([])
+  const [settings, setSettings] = useState<Record<string, any>>({})
+  const [draft, setDraft] = useState<Record<string, any> | null>(null)
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+  const [busy, setBusy] = useState("")
+  const [loginOpen, setLoginOpen] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [proxyTest, setProxyTest] = useState<{ ok: boolean; message: string } | null>(null)
+
+  const load = useCallback(async () => {
+    try {
+      const [nextSystem, nextEndpoint, nextAccounts, nextModels, nextSettings] = await Promise.all([
+        api.system(),
+        api.endpoint(),
+        api.accounts(),
+        api.models(),
+        api.settings(),
+      ])
+      setSystem(nextSystem)
+      setEndpoint(nextEndpoint)
+      setAccounts(nextAccounts.accounts)
+      setSelectedId(nextAccounts.selectedId ?? "")
+      setModels(nextModels.models)
+      setSettings(nextSettings ?? {})
+      // 指定账号/切换账号会同步改动轮换开关，重新加载时一并以服务端设置为准。
+      setDraft(nextSettings ?? {})
+      setError("")
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLoading(false)
+    }
+  }, [api])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const run = async (key: string, action: () => Promise<string | void>) => {
+    setBusy(key)
+    setError("")
+    setNotice("")
+    try {
+      const message = await action()
+      if (typeof message === "string" && message !== "") setNotice(message)
+      await load()
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setNotice("已复制到剪贴板")
+    } catch {
+      setError("复制失败，请手动选中复制")
+    }
+  }
+
+  const doExport = async () => {
+    const res = await fetch(`/admin/api/${ui.slug}/export`, { credentials: "same-origin" })
+    if (!res.ok) throw new Error(`导出失败（HTTP ${res.status}）`)
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement("a")
+    anchor.href = url
+    anchor.download = `${ui.slug}-accounts-${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    URL.revokeObjectURL(url)
+  }
+
+  const saveSettings = async () => {
+    if (draft === null) return
+    await run("settings", async () => {
+      const next = await api.saveSettings(draft)
+      setSettings(next)
+      setDraft(next)
+      return "设置已保存"
+    })
+  }
+
+  const patchDraft = (patch: Record<string, any>) => {
+    setDraft((current) => ({ ...(current ?? settings), ...patch }))
+  }
+
+  if (loading) {
+    return (
+      <div className={styles.panel}>
+        <div className={styles.page}>
+          <div className={styles.empty}>正在读取 {ui.title} 渠道信息…</div>
+        </div>
+      </div>
+    )
+  }
+
+  const form = draft ?? settings
+  const availableModels = models.filter((model) => model.available).length
+  const healthyAccounts = accounts.filter((account) => account.enabled && !account.error).length
+  const rotatingNow = ui.settings?.includes("rotate") === true && form.rotate === true
+  const selectedAccount = accounts.find((account) => account.id === selectedId)
+  const proxyForm = asProxyForm(form.proxy)
+  const proxyConfigured = proxyForm.host.trim() !== ""
+  const proxySummary = proxySummaryOf(proxyForm)
+  const settingsSummary: string[] = []
+  if (ui.proxy === true) {
+    settingsSummary.push(
+      `代理：${proxyForm.enabled ? `已启用（${proxySummary}）` : proxyConfigured ? `未启用（${proxySummary}）` : "未启用（直连）"}`,
+    )
+  }
+  if (ui.settings?.includes("rotate")) settingsSummary.push(form.rotate === true ? "多账号轮换：开" : "多账号轮换：关")
+  if (ui.settings?.includes("autoCheckin")) settingsSummary.push(form.autoCheckin === true ? "每日自动签到：开" : "每日自动签到：关")
+  if (ui.settings?.includes("checkinHour")) {
+    const hour = Number.isFinite(Number(form.checkinHour)) ? Number(form.checkinHour) : 9
+    settingsSummary.push(`签到时刻：${hour} 时`)
+  }
+  if (ui.settings?.includes("strategy")) {
+    const strategy = String(form.strategy ?? "round-robin")
+    const label = strategy === "balance" ? "余额优先" : strategy === "expiry" ? "到期优先" : "顺序轮换"
+    settingsSummary.push(`轮换策略：${label}`)
+  }
+  if (ui.settings?.includes("autoRefreshMinutes")) {
+    const minutes = Number(form.autoRefreshMinutes)
+    settingsSummary.push(`自动刷新：${Number.isFinite(minutes) && minutes > 0 ? `每 ${minutes} 分钟` : "关闭"}`)
+  }
+  if (ui.settings?.includes("requestTimeoutSeconds")) {
+    const seconds = Number(form.requestTimeoutSeconds)
+    settingsSummary.push(`请求超时：${Number.isFinite(seconds) && seconds > 0 ? `${seconds} 秒` : "120 秒"}`)
+  }
+  if (ui.settings?.includes("userDataDir")) {
+    const dir = String(form.userDataDir ?? "").trim()
+    settingsSummary.push(`夸克数据目录：${dir !== "" ? dir : "默认（%LOCALAPPDATA%\\Quark\\User Data）"}`)
+  }
+
+  const toggleAutoCheckin = async (value: boolean) => {
+    setError("")
+    try {
+      const next = await api.saveSettings({ autoCheckin: value })
+      setSettings(next)
+      setDraft(next)
+      setNotice(value ? "已开启每日自动签到" : "已关闭每日自动签到")
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const patchProxy = (patch: Partial<ProxyFormState>) => {
+    setDraft((current) => ({
+      ...(current ?? settings),
+      proxy: { ...asProxyForm((current ?? settings).proxy), ...patch },
+    }))
+  }
+
+  const testProxy = async () => {
+    setBusy("proxy-test")
+    setError("")
+    setNotice("")
+    setProxyTest(null)
+    try {
+      const result = await api.testProxy({ ...proxyForm })
+      const ok = result.ok === true
+      const message = String(result.message ?? (ok ? "代理连接成功" : "代理连接失败"))
+      setProxyTest({ ok, message })
+      if (ok) setNotice(message)
+      else setError(message)
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err)
+      setProxyTest({ ok: false, message })
+      setError(message)
+    } finally {
+      setBusy("")
+    }
+  }
+
+  const quotaAccount = accounts.find((account) => account.enabled) ?? accounts[0]
+  const quotaUsage = asObj(quotaAccount?.usage)
+  const credits = asObj(quotaAccount?.credits)
+
+  return (
+    <div className={styles.panel}>
+      <div className={styles.page}>
+        <header className={styles.pageHead}>
+          <div>
+            <h1>
+              {ui.title} <code>{ui.prefix}/</code> 平行渠道
+            </h1>
+            <p>{ui.description}</p>
+          </div>
+          <div className={styles.toolbar} style={{ margin: 0 }}>
+            <button type="button" className="c2a-btn" onClick={() => setLoginOpen(true)}>
+              登录 / 导入
+            </button>
+            <button type="button" className="c2a-btn c2a-btn--ghost" onClick={() => void load()}>
+              刷新
+            </button>
+          </div>
+        </header>
+
+        {error !== "" && <div className={styles.errorBar}>{error}</div>}
+        {notice !== "" && (
+          <div className={styles.noticeBar} onClick={() => setNotice("")}>
+            {notice}
+          </div>
+        )}
+
+        <nav className={styles.tabs}>
+          {tabs.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={tab === item.key ? styles.on : undefined}
+              onClick={() => setTab(item.key)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        {tab === "overview" && (
+          <>
+            <div className={styles.grid}>
+              <section className={styles.card}>
+                <h2 className={styles.cardTitle}>概览</h2>
+                <div className={styles.statRow}>
+                  <span>账号</span>
+                  <strong>
+                    {healthyAccounts} / {accounts.length}
+                  </strong>
+                </div>
+                <div className={styles.statRow}>
+                  <span>当前账号</span>
+                  <strong>
+                    {accounts.length === 0 ? "—" : rotatingNow ? "多账号轮换中" : (selectedAccount?.name ?? "—")}
+                  </strong>
+                </div>
+                <div className={styles.statRow}>
+                  <span>可下发模型</span>
+                  <strong>
+                    {system?.models ?? availableModels} / {models.length}
+                  </strong>
+                </div>
+                <div className={styles.statRow}>
+                  <span>{ui.balanceLabel}汇总</span>
+                  <strong>
+                    {accounts.length === 0
+                      ? "—"
+                      : ui.balance === "usage"
+                        ? formatBalance(accounts[0], ui)
+                        : (() => {
+                            let sum = 0
+                            let known = false
+                            for (const account of accounts) {
+                              const value =
+                                ui.balance === "balance"
+                                  ? Number(asObj(account.balance).remaining)
+                                  : Number(asObj(account.credits).total)
+                              if (Number.isFinite(value)) {
+                                sum += value
+                                known = true
+                              }
+                            }
+                            return known ? sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 }) : "—"
+                          })()}
+                  </strong>
+                </div>
+                <div className={styles.statRow}>
+                  <span>模型前缀</span>
+                  <strong>
+                    <code>{ui.prefix}/</code>
+                  </strong>
+                </div>
+                <div className={styles.statRow}>
+                  <span>最近检查</span>
+                  <strong>
+                    {accounts.length > 0
+                      ? fmtTime(Math.max(...accounts.map((account) => Number(account.lastCheckedAt ?? 0))))
+                      : "—"}
+                  </strong>
+                </div>
+              </section>
+
+              {ui.balance === "usage" ? (
+                <section className={styles.card}>
+                  <h2 className={styles.cardTitle}>额度</h2>
+                  {quotaAccount === undefined ? (
+                    <p className={styles.hint}>还没有账号，请先登录或导入 KBot 凭据后刷新额度。</p>
+                  ) : (
+                    <>
+                      <div className={styles.statRow}>
+                        <span>当前可用额度</span>
+                        <strong>
+                          {quotaUsage.current_credits != null ? fmtNum(quotaUsage.current_credits) : "—"}
+                          {quotaUsage.monthly_credits != null ? ` / ${fmtNum(quotaUsage.monthly_credits)}` : ""}
+                        </strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>5 小时剩余额度</span>
+                        <strong>
+                          {asObj(quotaUsage.five_hours).remaining != null
+                            ? fmtNum(asObj(quotaUsage.five_hours).remaining)
+                            : "—"}
+                          {asObj(quotaUsage.five_hours).limit != null
+                            ? ` / ${fmtNum(asObj(quotaUsage.five_hours).limit)}`
+                            : ""}
+                        </strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>7 天剩余额度</span>
+                        <strong>
+                          {asObj(quotaUsage.week).remaining != null ? fmtNum(asObj(quotaUsage.week).remaining) : "—"}
+                          {asObj(quotaUsage.week).limit != null ? ` / ${fmtNum(asObj(quotaUsage.week).limit)}` : ""}
+                        </strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>最近刷新</span>
+                        <strong>{fmtTime(Number(quotaAccount.lastCheckedAt ?? 0))}</strong>
+                      </div>
+                      <div className={styles.toolbar} style={{ marginTop: 10, marginBottom: 0 }}>
+                        <button
+                          type="button"
+                          className="c2a-btn"
+                          disabled={busy === "refresh-quota"}
+                          onClick={() =>
+                            void run("refresh-quota", async () => {
+                              await api.refreshAccount(quotaAccount.id)
+                              return "额度与模型已刷新"
+                            })
+                          }
+                        >
+                          {busy === "refresh-quota" ? "刷新中…" : "刷新额度"}
+                        </button>
+                      </div>
+                      <p className={styles.hint}>
+                        夸克 KBot 上游未提供签到接口，仅支持当前、5 小时与 7 天额度查询；未提供的数值显示为「—」。
+                      </p>
+                    </>
+                  )}
+                </section>
+              ) : null}
+
+              {ui.balance === "credits" ? (
+                <section className={styles.card}>
+                  <h2 className={styles.cardTitle}>积分概览</h2>
+                  {quotaAccount === undefined ? (
+                    <p className={styles.hint}>还没有账号，请先网页登录 QuWork 并刷新积分。</p>
+                  ) : (
+                    <>
+                      <div className={styles.statRow}>
+                        <span>剩余积分</span>
+                        <strong>{credits.total != null ? fmtNum(credits.total) : "—"}</strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>永久积分</span>
+                        <strong>{credits.permanent != null ? fmtNum(credits.permanent) : "—"}</strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>限时积分</span>
+                        <strong>{credits.limited != null ? fmtNum(credits.limited) : "—"}</strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>订阅积分</span>
+                        <strong>{credits.subscription != null ? fmtNum(credits.subscription) : "—"}</strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>最近到期</span>
+                        <strong>{credits.expiresAt ? fmtTime(Number(credits.expiresAt)) : "—"}</strong>
+                      </div>
+                      <p className={styles.hint}>
+                        {quotaAccount.creditsAvailable === false
+                          ? "当前账号仅导入了模型令牌，查询积分与签到需要网页登录（含 accessToken）。"
+                          : "积分数据来自 QuWork /api/user/self；限时/订阅积分到期时间以上游返回为准。"}
+                      </p>
+                    </>
+                  )}
+                </section>
+              ) : null}
+
+              <section className={styles.card}>
+                <h2 className={styles.cardTitle}>自动任务</h2>
+                {settingsSummary.length > 0 ? (
+                  settingsSummary.map((line) => (
+                    <div className={styles.statRow} key={line}>
+                      <span>{line.split("：")[0]}</span>
+                      <strong>{line.split("：")[1]}</strong>
+                    </div>
+                  ))
+                ) : (
+                  <p className={styles.hint}>当前渠道没有可配置的自动任务。</p>
+                )}
+                <p className={styles.hint}>{ui.loginHint}</p>
+              </section>
+
+              <section className={styles.card}>
+                <h2 className={styles.cardTitle}>接入信息</h2>
+                <div className={styles.copyRow}>
+                  <div className={styles.copyText}>
+                    <span className={styles.copyLabel}>Base URL</span>
+                    <code className={styles.mono}>{endpoint?.baseUrl ?? "/v1"}</code>
+                  </div>
+                  <button
+                    type="button"
+                    className="c2a-btn c2a-btn--ghost"
+                    onClick={() => void copy(endpoint?.baseUrl ?? "/v1")}
+                  >
+                    复制
+                  </button>
+                </div>
+                {(endpoint?.baseUrls ?? []).map((url) => (
+                  <div className={styles.copyRow} key={url}>
+                    <div className={styles.copyText}>
+                      <span className={styles.copyLabel}>局域网 Base URL</span>
+                      <code className={styles.mono}>{url}</code>
+                    </div>
+                    <button type="button" className="c2a-btn c2a-btn--ghost" onClick={() => void copy(url)}>
+                      复制
+                    </button>
+                  </div>
+                ))}
+                <div className={styles.copyRow}>
+                  <div className={styles.copyText}>
+                    <span className={styles.copyLabel}>API Key</span>
+                    <code className={styles.mono}>
+                      {endpoint?.apiKey === undefined || endpoint.apiKey === "" ? "（与网关同一把）" : endpoint.apiKey}
+                    </code>
+                  </div>
+                  <button
+                    type="button"
+                    className="c2a-btn c2a-btn--ghost"
+                    disabled={endpoint?.apiKey === undefined || endpoint.apiKey === ""}
+                    onClick={() => void copy(endpoint?.apiKey ?? "")}
+                  >
+                    复制
+                  </button>
+                </div>
+                <div className={styles.copyRow}>
+                  <div className={styles.copyText}>
+                    <span className={styles.copyLabel}>模型</span>
+                    <code className={styles.mono}>
+                      {ui.prefix}/&lt;模型名&gt;，走 /v1/chat/completions 与 /v1/models
+                    </code>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <section className={styles.tableCard}>
+              <div className={styles.tableHead}>
+                <h2 className={styles.cardTitle}>账号状态</h2>
+                <button type="button" className="c2a-btn c2a-btn--ghost" onClick={() => setTab("accounts")}>
+                  管理账号
+                </button>
+              </div>
+              {accounts.length === 0 ? (
+                <div className={styles.empty}>还没有账号。点击右上角「登录 / 导入」添加第一个账号。</div>
+              ) : (
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>账号</th>
+                      <th>状态</th>
+                      <th>{ui.balanceLabel}</th>
+                      <th>模型</th>
+                      <th>最近检查</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {accounts.slice(0, 8).map((account) => {
+                      const err = typeof account.error === "string" ? account.error : ""
+                      return (
+                        <tr key={account.id}>
+                          <td>
+                            {account.name}
+                            {!account.enabled && <span className={styles.badge}>已停用</span>}
+                          </td>
+                          <td>
+                            <span className={err === "" ? styles.badgeOk : styles.badgeBad}>
+                              {err === "" ? "就绪" : "异常"}
+                            </span>
+                            {err !== "" && <div className={styles.hint}>{err}</div>}
+                          </td>
+                          <td className={styles.mono}>{formatBalance(account, ui)}</td>
+                          <td className={styles.mono}>{Number(account.models ?? 0)}</td>
+                          <td className={styles.mono}>{fmtTime(Number(account.lastCheckedAt ?? 0))}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </section>
+          </>
+        )}
+
+        {tab === "accounts" && (
+          <ParallelAccounts
+            channel={ui}
+            accounts={accounts}
+            busy={busy}
+            selectedId={selectedId}
+            rotating={rotatingNow}
+            onSelect={(id) =>
+              void run(`select:${id}`, async () => {
+                const result = await api.selectAccount(id)
+                return result.selectedId ? "已将该账号设为当前（已停止轮换）" : "已更新当前账号"
+              })
+            }
+            onLogin={() => setLoginOpen(true)}
+            onRefresh={(id) =>
+              void run(`refresh:${id}`, async () => {
+                await api.refreshAccount(id)
+                return "已刷新账号"
+              })
+            }
+            onTest={(id) =>
+              void run(`test:${id}`, async () => {
+                const result = await api.testAccount(id)
+                return result.ok
+                  ? `探活通过（${result.latencyMs ?? 0}ms）${result.reply ? `：${String(result.reply)}` : ""}`
+                  : "探活失败"
+              })
+            }
+            onCheckin={(id) =>
+              void run(`checkin:${id}`, async () => {
+                const result = await api.checkinAccount(id)
+                return String(result.message ?? "签到操作完成")
+              })
+            }
+            onCheckinAll={() =>
+              void run("checkin-all", async () => {
+                const { results } = await api.checkinAll()
+                const done = results.filter((item) => item?.state === "done").length
+                const rest = results.length - done
+                return `全部签到完成：成功 ${done} 个${rest > 0 ? `，未完成 ${rest} 个` : ""}`
+              })
+            }
+            onToggle={(id, enabled) =>
+              void run(`toggle:${id}`, async () => {
+                await api.updateAccount(id, { enabled })
+                return enabled ? "账号已启用" : "账号已停用"
+              })
+            }
+            onRemove={(id) =>
+              void run(`remove:${id}`, async () => {
+                await api.removeAccount(id)
+                return "账号已删除"
+              })
+            }
+            onRename={(id, name) =>
+              void run(`rename:${id}`, async () => {
+                await api.updateAccount(id, { name })
+                return "账号已改名"
+              })
+            }
+            onExport={() => void run("export", async () => void (await doExport()))}
+            onImportFile={(file, mode) =>
+              void run("import-file", async () => {
+                const text = await file.text()
+                const bundle = JSON.parse(text)
+                const result = await api.importBundle(bundle, mode)
+                return `备份导入完成：导入 ${Number(result.imported ?? 0)} 个，跳过 ${Number(result.skipped ?? 0)} 个`
+              })
+            }
+          />
+        )}
+
+        {tab === "models" && (
+          <ParallelModels
+            channel={ui}
+            models={models}
+            endpoint={endpoint}
+            busy={busy}
+            onRefresh={() =>
+              void run("refresh-models", async () => {
+                await api.refreshModels()
+                return "模型目录已刷新"
+              })
+            }
+            onToggle={(slug, hidden) =>
+              void run(`model:${slug}`, async () => {
+                await api.setVisibility(slug, hidden)
+                return hidden ? `${slug} 已从 /v1/models 隐藏` : `${slug} 已恢复下发`
+              })
+            }
+            onCopy={(text) => void copy(text)}
+          />
+        )}
+
+        {tab === "checkin" && ui.checkin && (
+          <ParallelCheckin
+            channel={ui}
+            accounts={accounts}
+            busy={busy}
+            autoCheckin={form.autoCheckin === true}
+            onToggleAutoCheckin={(value) => void toggleAutoCheckin(value)}
+            checkinHour={Number.isFinite(Number(form.checkinHour)) ? Number(form.checkinHour) : 9}
+            onCheckin={(id) =>
+              void run(`checkin:${id}`, async () => {
+                const result = await api.checkinAccount(id)
+                return String(result.message ?? "签到操作完成")
+              })
+            }
+            onCheckinAll={() =>
+              void run("checkin-all", async () => {
+                const { results } = await api.checkinAll()
+                const done = results.filter((item) => item?.state === "done").length
+                const rest = results.length - done
+                return `全部签到完成：成功 ${done} 个${rest > 0 ? `，未完成 ${rest} 个` : ""}`
+              })
+            }
+          />
+        )}
+
+        {tab === "settings" && (
+          <div className={styles.grid}>
+            <section className={styles.card}>
+              <h2 className={styles.cardTitle}>设置</h2>
+              {!ui.settings || ui.settings.length === 0 ? (
+                <p className={styles.hint}>当前渠道没有可配置项。</p>
+              ) : (
+                <>
+                  {ui.settings.includes("rotate") ? (
+                    <label className={styles.switchRow}>
+                      <input
+                        type="checkbox"
+                        checked={form.rotate === true}
+                        onChange={(event) => patchDraft({ rotate: event.target.checked })}
+                      />
+                      多账号轮换
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("autoCheckin") ? (
+                    <label className={styles.switchRow}>
+                      <input
+                        type="checkbox"
+                        checked={form.autoCheckin === true}
+                        onChange={(event) => patchDraft({ autoCheckin: event.target.checked })}
+                      />
+                      每日自动签到
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("checkinHour") ? (
+                    <label className={styles.field}>
+                      签到时刻（0–23 时）
+                      <input
+                        type="number"
+                        min={0}
+                        max={23}
+                        value={Number.isFinite(Number(form.checkinHour)) ? Number(form.checkinHour) : 9}
+                        onChange={(event) => patchDraft({ checkinHour: Number(event.target.value) })}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("strategy") ? (
+                    <label className={styles.field}>
+                      轮换策略
+                      <select
+                        value={String(form.strategy ?? "round-robin")}
+                        onChange={(event) => patchDraft({ strategy: event.target.value })}
+                      >
+                        <option value="round-robin">顺序轮换</option>
+                        <option value="balance">余额优先</option>
+                        <option value="expiry">到期优先</option>
+                      </select>
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("userDataDir") ? (
+                    <label className={styles.field}>
+                      夸克浏览器数据目录（留空使用默认 `%LOCALAPPDATA%\Quark\User Data`）
+                      <input
+                        type="text"
+                        value={String(form.userDataDir ?? "")}
+                        placeholder="%LOCALAPPDATA%\\Quark\\User Data"
+                        onChange={(event) => patchDraft({ userDataDir: event.target.value })}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("autoRefreshMinutes") ? (
+                    <label className={styles.field}>
+                      自动刷新额度与模型间隔（分钟，0 = 关闭）
+                      <input
+                        type="number"
+                        min={0}
+                        max={1440}
+                        value={Number.isFinite(Number(form.autoRefreshMinutes)) ? Number(form.autoRefreshMinutes) : 0}
+                        onChange={(event) => patchDraft({ autoRefreshMinutes: Number(event.target.value) })}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("requestTimeoutSeconds") ? (
+                    <label className={styles.field}>
+                      单次请求超时（秒）
+                      <input
+                        type="number"
+                        min={30}
+                        max={600}
+                        value={Number.isFinite(Number(form.requestTimeoutSeconds)) ? Number(form.requestTimeoutSeconds) : 120}
+                        onChange={(event) => patchDraft({ requestTimeoutSeconds: Number(event.target.value) })}
+                      />
+                    </label>
+                  ) : null}
+                  <div className={styles.toolbar} style={{ marginBottom: 0 }}>
+                    <button
+                      type="button"
+                      className="c2a-btn"
+                      disabled={busy === "settings" || draft === null}
+                      onClick={() => void saveSettings()}
+                    >
+                      {busy === "settings" ? "保存中…" : "保存设置"}
+                    </button>
+                    <button
+                      type="button"
+                      className="c2a-btn c2a-btn--ghost"
+                      disabled={draft === null}
+                      onClick={() => setDraft(settings)}
+                    >
+                      还原
+                    </button>
+                  </div>
+                  <p className={styles.hint}>
+                    {ui.settingsHint ?? "保存后立即生效；账号池与模型目录仍可在对应分页单独刷新。"}
+                  </p>
+                </>
+              )}
+            </section>
+
+            {ui.proxy === true ? (
+              <section className={styles.card}>
+                <h2 className={styles.cardTitle}>代理设置</h2>
+                <div className={styles.statRow}>
+                  <span>代理状态</span>
+                  <strong>
+                    {proxyForm.enabled
+                      ? proxyConfigured
+                        ? `已启用 · ${proxySummary}`
+                        : "已启用但未填写地址"
+                      : proxyConfigured
+                        ? `未启用（已保存 ${proxySummary}）`
+                        : "未启用（直连）"}
+                  </strong>
+                </div>
+                <label className={styles.switchRow}>
+                  <input
+                    type="checkbox"
+                    checked={proxyForm.enabled}
+                    onChange={(event) => {
+                      setProxyTest(null)
+                      patchProxy({ enabled: event.target.checked })
+                    }}
+                  />
+                  启用代理
+                </label>
+                <label className={styles.field}>
+                  代理类型
+                  <select
+                    value={proxyForm.type}
+                    onChange={(event) => {
+                      setProxyTest(null)
+                      patchProxy({ type: event.target.value })
+                    }}
+                  >
+                    <option value="http">HTTP</option>
+                    <option value="https">HTTPS</option>
+                    <option value="socks5">SOCKS5</option>
+                    <option value="socks5h">SOCKS5H（远端解析域名）</option>
+                  </select>
+                </label>
+                <label className={styles.field}>
+                  代理主机
+                  <input
+                    type="text"
+                    value={proxyForm.host}
+                    placeholder="127.0.0.1"
+                    onChange={(event) => {
+                      setProxyTest(null)
+                      patchProxy({ host: event.target.value })
+                    }}
+                  />
+                </label>
+                <label className={styles.field}>
+                  代理端口（1–65535）
+                  <input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={proxyForm.port}
+                    onChange={(event) => {
+                      setProxyTest(null)
+                      patchProxy({ port: Number(event.target.value) })
+                    }}
+                  />
+                </label>
+                <label className={styles.field}>
+                  用户名（可选）
+                  <input
+                    type="text"
+                    value={proxyForm.username}
+                    autoComplete="off"
+                    placeholder="留空表示无需认证"
+                    onChange={(event) => {
+                      setProxyTest(null)
+                      patchProxy({ username: event.target.value })
+                    }}
+                  />
+                </label>
+                <label className={styles.field}>
+                  密码（可选）
+                  <input
+                    type="password"
+                    value={proxyForm.password}
+                    autoComplete="new-password"
+                    placeholder="留空表示无需密码"
+                    onChange={(event) => {
+                      setProxyTest(null)
+                      patchProxy({ password: event.target.value })
+                    }}
+                  />
+                </label>
+                <div className={styles.toolbar} style={{ marginTop: 12 }}>
+                  <button
+                    type="button"
+                    className="c2a-btn"
+                    disabled={busy === "settings" || draft === null}
+                    onClick={() => void saveSettings()}
+                  >
+                    {busy === "settings" ? "保存中…" : "保存代理设置"}
+                  </button>
+                  <button
+                    type="button"
+                    className="c2a-btn c2a-btn--ghost"
+                    disabled={busy === "proxy-test"}
+                    onClick={() => void testProxy()}
+                  >
+                    {busy === "proxy-test" ? "测试中…" : "测试连接"}
+                  </button>
+                  <button
+                    type="button"
+                    className="c2a-btn c2a-btn--ghost"
+                    disabled={draft === null}
+                    onClick={() => {
+                      setDraft(settings)
+                      setProxyTest(null)
+                    }}
+                  >
+                    还原
+                  </button>
+                </div>
+                {proxyTest !== null ? (
+                  <div className={styles.loginBox} style={{ marginTop: 10 }}>
+                    <div>
+                      测试结果{" "}
+                      <span className={proxyTest.ok ? styles.badgeOk : styles.badgeBad}>
+                        {proxyTest.ok ? "连接成功" : "连接失败"}
+                      </span>
+                    </div>
+                    <span className={styles.hint}>{proxyTest.message}</span>
+                  </div>
+                ) : null}
+                <p className={styles.hint}>
+                  代理用于 KroWork 国际版的服务端请求（模型目录、对话、余额、OAuth 换取令牌与公钥校验），
+                  并持久化到渠道状态；授权浏览器窗口也会使用该代理。修改后建议先「测试连接」再「保存代理设置」。
+                </p>
+              </section>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      <ParallelLogin
+        open={loginOpen}
+        channel={ui}
+        onClose={() => setLoginOpen(false)}
+        onDone={() => {
+          setLoginOpen(false)
+          setNotice("登录 / 导入成功")
+          void load()
+        }}
+      />
+    </div>
+  )
+}
+
+export default function ParallelPanelPage({ channel }: { channel: string }) {
+  return <ParallelPanel channel={channel} />
+}

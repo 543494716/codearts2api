@@ -6,6 +6,7 @@
  */
 import { createServer } from "node:http"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 import cookieParser from "cookie-parser"
 import express from "express"
@@ -25,6 +26,11 @@ import { exportAstudioBackup, importAstudioBackup } from "./modules/astudio2/ser
 import { createLingxi } from "./modules/lingxi/index.ts"
 import { createKuku } from "./modules/kuku/index.ts"
 import { createDumate } from "./modules/dumate/index.ts"
+import { createKrowork } from "./modules/krowork/index.ts"
+import { createKbot } from "./modules/kbot/index.ts"
+import { createQuWork } from "./modules/quwork2/index.ts"
+import { beijingDayKey, configureCheckinLogFile, readParallelCheckins } from "./modules/parallel-kit/checkin-log.ts"
+import { createPluginMarket } from "./modules/plugin-market/index.ts"
 import { providerIds, readGatewayState } from "./modules/gateway/gateway.service.ts"
 import { send, sendAdmin, sendAdminJson } from "./http/security.ts"
 import { createModelsController } from "./modules/models/models.controller.ts"
@@ -39,6 +45,15 @@ import { createCreditsCacheService } from "./modules/credits-cache/credits-cache
 import { createRaccoonProxyController } from "./modules/raccoon-proxy/raccoon-proxy.controller.ts"
 import { createRaccoonProxyPoolService } from "./modules/raccoon-proxy/raccoon-proxy.service.ts"
 import { CARRIER_PATH, JET_HUB_ENDPOINT, JET_HUB_PATH, rpcEnvelope } from "./core/upstream.ts"
+
+/**
+ * 程序根目录。
+ *
+ * `src/server.ts` 与编译产物 `dist-server/server.js` 的上一级都是程序根，
+ * 所以用模块自身位置推一次即可；桌面版从任意 cwd 启动时 `process.cwd()`
+ * 可能指向别处，不能用来定位 `vendor/pnpm` 与 `node_modules`。
+ */
+const APP_ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..")
 
 /** node req/res ↔ WHATWG Request/Response 适配。 */
 async function toWebRequest(request, href) {
@@ -68,6 +83,7 @@ async function sendWebResponse(response, web) {
  * @param options { logger, proxyGateway, adminAuth, adminKey, callerGate, upstreamTimeoutMs }
  */
 export async function createHttpServer(host, options: any = {}) {
+  configureCheckinLogFile(join(host.home, "parallel-checkin-log.jsonl"))
   const proxyGateway = options.proxyGateway === true
   const callerGate = options.callerGate ?? null
   const logger = options.logger
@@ -185,6 +201,46 @@ export async function createHttpServer(host, options: any = {}) {
   const lingxi = await createLingxi({ dataDir: join(host.home, "lingxi") })
   const kuku = await createKuku({ dataDir: join(host.home, "kuku") })
   const dumate = await createDumate({ dataDir: join(host.home, "dumate") })
+  const kroworkCn = await createKrowork({ dataDir: join(host.home, "kroworkcn"), region: "cn", prefix: "KroWorkcn" })
+  const kroworkGlobal = await createKrowork({ dataDir: join(host.home, "krowork"), region: "global", prefix: "KroWork" })
+  const kbot = await createKbot({ dataDir: join(host.home, "kbot") })
+  const quwork2 = await createQuWork({ dataDir: join(host.home, "quwork2") })
+  const extraChannels = [kroworkCn, kroworkGlobal, kbot, quwork2]
+  // Jet Hub「备份 / 导出」统一挂载的全部平行渠道：导出写入同名子结构，导入按同名读取。
+  const parallelBackupChannels: Record<
+    string,
+    {
+      export(): Promise<unknown> | unknown
+      import(raw: unknown, mode: "merge" | "replace"): Promise<unknown> | unknown
+    }
+  > = {
+    astudio2: {
+      export: () => exportAstudioBackup(astudio2.services.store, astudio2.services.masterKey),
+      import: (raw, mode) => importAstudioBackup(astudio2.services.store, astudio2.services.masterKey, raw, mode),
+    },
+    lingxi: { export: () => lingxi.exportBundle(), import: (raw, mode) => lingxi.importBundle(raw, mode) },
+    kuku: { export: () => kuku.exportBundle(), import: (raw, mode) => kuku.importBundle(raw, mode) },
+    dumate: { export: () => dumate.exportBundle(), import: (raw, mode) => dumate.importBundle(raw, mode) },
+    kroworkcn: { export: () => kroworkCn.exportBundle(), import: (raw, mode) => kroworkCn.importBundle(raw, mode) },
+    krowork: { export: () => kroworkGlobal.exportBundle(), import: (raw, mode) => kroworkGlobal.importBundle(raw, mode) },
+    kbot: { export: () => kbot.exportBundle(), import: (raw, mode) => kbot.importBundle(raw, mode) },
+    quwork2: { export: () => quwork2.exportBundle(), import: (raw, mode) => quwork2.importBundle(raw, mode) },
+  }
+  // 插件市场：插件装到 <home>/plugins，与账号池同盘；rootDir 用于定位 vendor/pnpm
+  // 与补链宿主 @deepseek-ai/* 包（见 modules/plugin-market/server/install.service.ts）。
+  // 用模块自身位置推程序根（src/ 与 dist-server/ 的上一级都是根，exe 里是运行时根），
+  // 而不是 process.cwd()：桌面版从任意目录启动时 cwd 并不可靠。
+  const pluginMarket = await createPluginMarket({
+    home: host.home,
+    rootDir: APP_ROOT,
+    logger,
+    ...(options.pluginMarketAutoStart === false ? { autoStart: false } : {}),
+  })
+  // 让 index.ts 在退出时能 dispose 插件 fiber（否则插件起的定时器会吊住进程）。
+  if (host !== null && typeof host === "object") {
+    host.pluginMarket = pluginMarket
+    host.extraChannels = extraChannels
+  }
   const { proxyToGateway } = createGatewayController({
     host,
     callerGate,
@@ -194,6 +250,7 @@ export async function createHttpServer(host, options: any = {}) {
     lingxi,
     kuku,
     dumate,
+    extraChannels,
   })
   const authRouter = createAuthRouter({ adminKeyEnabled, adminKey, throttle, logger })
   const adminGuard = createAdminGuard({ adminKeyEnabled, adminKey, throttle })
@@ -277,6 +334,13 @@ export async function createHttpServer(host, options: any = {}) {
       "/admin/api/lingxi",
       "/admin/api/kuku",
       "/admin/api/dumate",
+      "/admin/api/kroworkcn",
+      "/admin/api/krowork",
+      "/admin/api/kbot",
+      "/admin/api/quwork2",
+      "/admin/api/parallel-checkin",
+      "/admin/plugins/api",
+      "/admin/plugins/client",
     ],
     adminGuard,
   )
@@ -294,8 +358,64 @@ export async function createHttpServer(host, options: any = {}) {
   adminApi.use("/api/lingxi", adminGuard, lingxi.router)
   adminApi.use("/api/kuku", adminGuard, kuku.router)
   adminApi.use("/api/dumate", adminGuard, dumate.router)
+  adminApi.use("/api/kroworkcn", adminGuard, kroworkCn.router)
+  adminApi.use("/api/krowork", adminGuard, kroworkGlobal.router)
+  adminApi.use("/api/kbot", adminGuard, kbot.router)
+  adminApi.use("/api/quwork2", adminGuard, quwork2.router)
+  // 总览「平行渠道签到记录」：手动 / 自动签到统一事件流（全部平行渠道共用一个 JSONL）。
+  adminApi.get("/api/parallel-checkin", adminGuard, (req, res) => {
+    const rawLimit = Number(req.query?.limit)
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.floor(rawLimit)) : 100
+    const all = readParallelCheckins(500)
+    const today = beijingDayKey()
+    const todayRecords = all.filter((item) => item.day === today)
+    sendAdminJson(res, 200, {
+      generatedAt: new Date().toISOString(),
+      today,
+      summary: {
+        total: all.length,
+        todayTotal: todayRecords.length,
+        todayManual: todayRecords.filter((item) => item.mode === "manual").length,
+        todayAuto: todayRecords.filter((item) => item.mode === "auto").length,
+        todayDone: todayRecords.filter((item) => item.state === "done").length,
+        todayError: todayRecords.filter((item) => item.state === "error").length,
+        todaySkipped: todayRecords.filter((item) => item.state === "skipped" || item.state === "blocked" || item.state === "unknown").length,
+        channels: [...new Set(all.map((item) => item.channel))],
+      },
+      records: all.slice(0, limit),
+    })
+  })
+  adminApi.use("/plugins/api", adminGuard, pluginMarket.router)
+  // 插件的浏览器产物：同源吐出，页面里用 <script src> 加载即可（CSP script-src 'self'）。
+  // 必须在 serveFrontend 之前挂，否则 /admin/plugins/client/* 会被 SPA 回退成 HTML。
+  adminApi.use("/plugins/client", adminGuard, pluginMarket.clientRouter)
   app.use("/admin", adminApi)
   app.use("/relay", adminGuard, oauthRelay.relayRouter)
+
+  /**
+   * 插件自带的 HTTP 接口（面板 iframe、状态、动作）。
+   *
+   * 路径由插件自己定（`dsh-checkin-all` 用 `/api-dsh-checkin-all`），因此只能挂在
+   * 根上、按「先问是否命中再鉴权」的方式转发 —— 不能整体套 adminGuard，否则所有
+   * 页面请求都会被挡成 401。
+   *
+   * 鉴权仍只有一处（adminGuard）：插件内部还会查 `connection.requestRejection`，
+   * 我们的实现一律放行（见 `core/connection.ts`），避免两套规则互相打架。
+   */
+  app.use(
+    a(async (req, res, next) => {
+      const runtime = pluginMarket.services.runtime
+      if (!runtime.matchesWebRequest(req)) {
+        next()
+        return
+      }
+      adminGuard(req, res, () => {
+        if (runtime.dispatchWebRequest(req, res)) return
+        // 匹配上了却没接管：只可能是插件刚被停用，这里给一句可读的话。
+        sendAdminJson(res, 404, { error: `插件接口暂时不可用：${req.originalUrl ?? req.url}` })
+      })
+    }),
+  )
 
   const CREDITS_INVALIDATING_METHODS = new Set([
     "account.add",
@@ -362,10 +482,10 @@ export async function createHttpServer(host, options: any = {}) {
           ? parsedRpc.payload.method
           : ""
 
-      // astudio2 账号并进上游「备份与恢复」：
+      // 所有平行渠道并进上游「备份与恢复」（备份 / 导出统一写入平行渠道子结构）：
       // 上游的备份文件字段是由它自己拼的（accounts/credentials/disabledModels/…），
-      // 这里在**透传前后**各贴一段独立子结构 `astudio2`，两边都不需要改上游代码。
-      // 老备份没有这个字段 ⇒ 导入时按「没有 astudio2 数据」处理，不删本地账号。
+      // 这里在**透传前后**各贴一段独立子结构，两边都不需要改上游代码。
+      // 老备份没有这些字段 ⇒ 导入时按「没有该渠道数据」处理，不删本地账号。
       if (rpcMethodForBypass === "backup.export") {
         const outcome = await host.handleRpc(JET_HUB_PATH, webRequest)
         if (outcome === undefined) {
@@ -374,14 +494,19 @@ export async function createHttpServer(host, options: any = {}) {
         }
         try {
           const parsed: any = await outcome.json()
-          if (parsed?.result?.ok === true && parsed.result.value?.payload) {
-            parsed.result.value.payload.astudio2 = exportAstudioBackup(
-              astudio2.services.store,
-              astudio2.services.masterKey,
-            )
-            parsed.result.value.payload.lingxi = lingxi.exportBundle()
-            parsed.result.value.payload.kuku = kuku.exportBundle()
-            parsed.result.value.payload.dumate = dumate.exportBundle()
+          if (parsed?.result?.ok === true) {
+            const value = parsed.result.value && typeof parsed.result.value === "object" ? parsed.result.value : {}
+            const payload = value.payload && typeof value.payload === "object" ? value.payload : {}
+            // 每个平行渠道同步导出；单个渠道异常只写入错误字段，不拖垮整个备份文件。
+            for (const [name, channel] of Object.entries(parallelBackupChannels)) {
+              try {
+                payload[name] = await channel.export()
+              } catch (err: any) {
+                payload[`${name}Error`] = String(err?.message ?? err)
+              }
+            }
+            value.payload = payload
+            parsed.result.value = value
             sendAdminJson(res, 200, parsed)
             return
           }
@@ -391,7 +516,7 @@ export async function createHttpServer(host, options: any = {}) {
           sendAdminJson(res, 200, {
             type: "server-response",
             rpcId: parsedRpc?.rpcId ?? "rpc",
-            result: { ok: false, error: { message: `astudio2 备份合并失败：${String(err?.message ?? err)}` } },
+            result: { ok: false, error: { message: `平行渠道备份合并失败：${String(err?.message ?? err)}` } },
           })
           return
         }
@@ -399,63 +524,24 @@ export async function createHttpServer(host, options: any = {}) {
 
       if (rpcMethodForBypass === "backup.import") {
         const requestPayload: any = parsedRpc?.payload?.payload ?? {}
-        const astudioPart = requestPayload?.payload?.astudio2
-        const lingxiPart = requestPayload?.payload?.lingxi
-        const kukuPart = requestPayload?.payload?.kuku
-        const dumatePart = requestPayload?.payload?.dumate
-        const mode = requestPayload?.mode === "merge" ? "merge" : "replace"
-        let astudioResult: any = null
-        let astudioError: string | null = null
-        if (astudioPart !== undefined) {
+        const mode: "merge" | "replace" = requestPayload?.mode === "merge" ? "merge" : "replace"
+        const parallelPayload =
+          requestPayload?.payload && typeof requestPayload.payload === "object" ? requestPayload.payload : {}
+        // 先导入各个平行渠道；单个渠道数据损坏时只记账，不影响上游与其它渠道。
+        const parallelOutcomes: Record<string, { result?: unknown; error?: string | null }> = {}
+        for (const [name, channel] of Object.entries(parallelBackupChannels)) {
+          const part = parallelPayload[name]
+          if (part === undefined) continue
           try {
-            astudioResult = await importAstudioBackup(
-              astudio2.services.store,
-              astudio2.services.masterKey,
-              astudioPart,
-              mode,
-            )
+            parallelOutcomes[name] = { result: await channel.import(part, mode), error: null }
           } catch (err: any) {
-            // astudio2 数据坏了不该连累上游账号池的导入：记下来，继续走上游。
-            astudioError = err?.message ?? String(err)
-          }
-        }
-        let lingxiResult: any = null
-        let lingxiError: string | null = null
-        if (lingxiPart !== undefined) {
-          try {
-            lingxiResult = lingxi.importBundle(lingxiPart, mode)
-          } catch (err: any) {
-            // 同理：灵犀数据不可用也不该拖垮上游导入。
-            lingxiError = err?.message ?? String(err)
-          }
-        }
-        let kukuResult: any = null
-        let kukuError: string | null = null
-        if (kukuPart !== undefined) {
-          try {
-            kukuResult = kuku.importBundle(kukuPart, mode)
-          } catch (err: any) {
-            // 酷酷账号坏掉同样只记账，不影响上游与其它渠道。
-            kukuError = err?.message ?? String(err)
+            parallelOutcomes[name] = { result: null, error: String(err?.message ?? err) }
           }
         }
         // 剔除平行渠道字段后再交给上游，避免它的格式校验把未知字段当脏数据。
         const sanitized = structuredClone(requestPayload)
         if (sanitized?.payload && typeof sanitized.payload === "object") {
-          delete sanitized.payload.astudio2
-          delete sanitized.payload.lingxi
-          delete sanitized.payload.kuku
-          delete sanitized.payload.dumate
-        }
-        let dumateResult: any = null
-        let dumateError: string | null = null
-        if (dumatePart !== undefined) {
-          try {
-            dumateResult = dumate.importBundle(dumatePart, mode)
-          } catch (err: any) {
-            // 搭子账号坏掉同样只记账，不影响上游与其它渠道。
-            dumateError = err?.message ?? String(err)
-          }
+          for (const name of Object.keys(parallelBackupChannels)) delete sanitized.payload[name]
         }
         const upstreamReq = new Request(urlOf(req).href, {
           method: "POST",
@@ -472,35 +558,21 @@ export async function createHttpServer(host, options: any = {}) {
         }
         try {
           const parsed: any = await outcome.json()
-          if (
-            parsed?.result?.ok === true &&
-            (astudioPart !== undefined ||
-              lingxiPart !== undefined ||
-              kukuPart !== undefined ||
-              dumatePart !== undefined)
-          ) {
-            const value = parsed.result.value ?? {}
+          if (parsed?.result?.ok === true && Object.keys(parallelOutcomes).length > 0) {
+            const value = parsed.result.value && typeof parsed.result.value === "object" ? parsed.result.value : {}
             const merged: any = { ...value }
-            if (astudioPart !== undefined) {
-              merged.astudio2 = astudioResult ?? {
-                accountsImported: 0,
-                accountsSkipped: [],
-                credentialsImported: 0,
-                warnings: [],
+            for (const [name, item] of Object.entries(parallelOutcomes)) {
+              if (name === "astudio2") {
+                merged.astudio2 = item.result ?? {
+                  accountsImported: 0,
+                  accountsSkipped: [],
+                  credentialsImported: 0,
+                  warnings: [],
+                }
+              } else {
+                merged[name] = item.result ?? { imported: 0, skipped: 0, removed: 0, mode }
               }
-              if (astudioError !== null) merged.astudio2Error = astudioError
-            }
-            if (lingxiPart !== undefined) {
-              merged.lingxi = lingxiResult ?? { imported: 0, skipped: 0, removed: 0, mode }
-              if (lingxiError !== null) merged.lingxiError = lingxiError
-            }
-            if (kukuPart !== undefined) {
-              merged.kuku = kukuResult ?? { imported: 0, skipped: 0, removed: 0, mode }
-              if (kukuError !== null) merged.kukuError = kukuError
-            }
-            if (dumatePart !== undefined) {
-              merged.dumate = dumateResult ?? { imported: 0, skipped: 0, removed: 0, mode }
-              if (dumateError !== null) merged.dumateError = dumateError
+              if (item.error) merged[`${name}Error`] = item.error
             }
             parsed.result.value = merged
             sendAdminJson(res, 200, parsed)

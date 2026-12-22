@@ -10,6 +10,11 @@ const Astudio2Page = lazy(() => import("./pages/astudio2/index"))
 const LingxiPage = lazy(() => import("./pages/lingxi/index"))
 const KukuPage = lazy(() => import("./pages/kuku/index"))
 const DumatePage = lazy(() => import("./pages/dumate/index"))
+const KroworkCnPage = lazy(() => import("./pages/kroworkcn/index"))
+const KroworkPage = lazy(() => import("./pages/krowork/index"))
+const KbotPage = lazy(() => import("./pages/kbot/index"))
+const Quwork2Page = lazy(() => import("./pages/quwork2/index"))
+const PluginsPage = lazy(() => import("./pages/plugins/index"))
 
 export const routes: RouteObject[] = [
   { path: "/", element: <Navigate to="/overview" replace /> },
@@ -20,6 +25,11 @@ export const routes: RouteObject[] = [
   { path: "/lingxi", element: <LingxiPage /> },
   { path: "/kuku", element: <KukuPage /> },
   { path: "/dumate", element: <DumatePage /> },
+  { path: "/kroworkcn", element: <KroworkCnPage /> },
+  { path: "/krowork", element: <KroworkPage /> },
+  { path: "/kbot", element: <KbotPage /> },
+  { path: "/quwork2", element: <Quwork2Page /> },
+  { path: "/plugins", element: <PluginsPage /> },
   { path: "/settings", element: <Navigate to="/channels?openSettings=network" replace /> },
   { path: "*", element: <Navigate to="/overview" replace /> },
 ]

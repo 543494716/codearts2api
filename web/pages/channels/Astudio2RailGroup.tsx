@@ -8,6 +8,7 @@ import { createPortal } from "react-dom"
 
 import Astudio2Panel from "../astudio2/Astudio2Panel"
 import styles from "./Astudio2RailGroup.module.less"
+import { setMainActive } from "./rail-utils"
 
 const PROVIDER = "astudio2"
 
@@ -26,7 +27,7 @@ export function Astudio2RailGroup() {
     if (panel) panel.style.display = value ? "" : "none"
     if (main) {
       main.style.position = value ? "relative" : ""
-      main.classList.toggle(styles.mainActive, value)
+      setMainActive(main, styles.mainActive, value)
     }
     // 同步左侧选中态：astudio2 行 vs 上游渠道行。
     const own = rowRef.current?.querySelector("button")
@@ -110,7 +111,9 @@ export function Astudio2RailGroup() {
           "click",
           (event) => {
             const target = event.target as HTMLElement
-            if (target.closest("[data-c2a-astudio2]")) return
+            // 只忽略自己的行；不能忽略 [data-c2a-astudio2] 分组容器，因为其它平行渠道的行
+            // 都挂在 astudio2 创建的分组里，否则切换其它渠道时 astudio2 不会退出选中态。
+            if (target.closest('[data-provider="astudio2"]')) return
             if (target.closest("button.dim-jh-provider") && activeRef.current) apply(false)
           },
           true,

@@ -120,7 +120,12 @@ test("PROXY_GATEWAY 开启时 /v1/* 经本服务透明转发", async (t) => {
   const proxied = await throughProxy.json()
   assert.equal(proxied.object, "list")
 
-  // ③ 反代结果应与直连一致。
+  // ③ 反代应完整保留直连网关的模型；额外的只能是本地平行渠道合并进来的模型。
+  //
+  // 本地平行渠道（astudio2 / lingxi / kuku / dumate / KroWorkcn / KroWork / KBot / QuWork2）
+  // 由本服务进程内处理，**不经过**上游网关，所以直连 8326 永远看不到它们；反代
+  // `/v1/models` 会把它们的目录并进同一份列表。两边比对时须先剥掉这些本地前缀，
+  // 剩下的「上游部分」必须与直连完全一致（少一个都算反代丢了模型）。
   //
   // ⚠️ **两侧必须在同一轮里并发比对**，而不是「先读一侧、再读另一侧」。
   //
@@ -131,8 +136,11 @@ test("PROXY_GATEWAY 开启时 /v1/* 经本服务透明转发", async (t) => {
   // 本项目亲历（2026-10-10 升级后）：25 次运行红 3 次，差异恒为直连多出几个
   // `opencode/*` —— 是**测试时序**问题，不是反代丢了模型。
   //
-  // 故逐轮并发读两侧，直到相等；始终不等则由断言报出真实差异。
+  // 故逐轮并发读两侧，直到上游部分相等；始终不等则由断言报出真实差异。
   // ⚠️ 有意**不**放松成子集断言：子集会让「反代真的丢模型」也变绿。
+  const LOCAL_PREFIXES = ["astudio2/", "lingxi/", "kuku/", "dumate/", "KroWorkcn/", "KroWork/", "KBot/", "QuWork2/"]
+  const isLocalModel = (id) => LOCAL_PREFIXES.some((prefix) => id.startsWith(prefix))
+  const upstreamPart = (ids) => ids.filter((id) => !isLocalModel(id)).sort()
   const directOrigin = `http://${status.value.address.host}:${status.value.address.port}`
   const readIds = async (origin) => {
     const response = await fetch(`${origin}/v1/models`, { headers: { authorization: `Bearer ${key}` } })
@@ -143,11 +151,18 @@ test("PROXY_GATEWAY 开启时 /v1/* 经本服务透明转发", async (t) => {
 
   let [proxiedIds, directIds] = await readBoth()
   const deadline = Date.now() + 15_000
-  while (proxiedIds.join("\n") !== directIds.join("\n") && Date.now() < deadline) {
+  while (
+    JSON.stringify(upstreamPart(proxiedIds)) !== JSON.stringify(upstreamPart(directIds)) &&
+    Date.now() < deadline
+  ) {
     await new Promise((resolve) => setTimeout(resolve, 150))
     ;[proxiedIds, directIds] = await readBoth()
   }
-  assert.deepEqual(proxiedIds, directIds, "反代结果应与直连完全一致")
+  assert.deepEqual(
+    upstreamPart(proxiedIds),
+    upstreamPart(directIds),
+    "反代应完整保留直连网关的模型（额外模型只能来自本地平行渠道）",
+  )
 
   // ④ 只读端点不计入用量。闸门关闭时 /v1/models 也会落到反代的 tapStream，
   //    若不排除，客户端每拉一次模型列表「今日请求」就 +1、成功率被 200 抬高。
@@ -163,8 +178,13 @@ test("网关不可达时反代回可读的 OpenAI 错误信封", async (t) => {
   // 关掉网关，模拟「端口没人听」。
   await rpc(app.origin, "gateway.setEnabled", { enabled: false })
 
-  const response = await fetch(`${app.origin}/v1/models`, {
-    headers: { authorization: "Bearer whatever" },
+  // ⚠️ 不能用 `/v1/models`：本地平行渠道目录非空时，该端点改由本服务用本地 Key
+  //    校验后直接应答（见 gateway.controller.ts），根本不会落到「网关不可达」分支。
+  //    这里用必然反代到上游网关的 chat completions（模型不是任何本地渠道前缀）。
+  const response = await fetch(`${app.origin}/v1/chat/completions`, {
+    method: "POST",
+    headers: { authorization: "Bearer whatever", "content-type": "application/json" },
+    body: JSON.stringify({ model: "jet-hub-auto/auto", messages: [{ role: "user", content: "ping" }] }),
   })
   // 502 而非挂起/500 HTML：OpenAI 客户端能据此判断是服务端问题。
   assert.equal(response.status, 502, "网关不可达应回 502")

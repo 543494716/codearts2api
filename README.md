@@ -5,9 +5,10 @@
 面向自建服务与容器部署。
 
 它不 fork 上游代码，而是直接把上游的插件装载起来 —— 所以**渠道、模型、协议、界面
-都跟着上游走**，本项目自己只负责鉴权、状态隔离与对外接口。在此之上另有三套**自带业务层**
-的平行渠道（`astudio2/`、`lingxi/`、`kuku/`），不依赖上游插件网关，见下文
-[「平行渠道」](#平行渠道astudio2-lingxi-与-kuku)一节。
+都跟着上游走**，本项目自己只负责鉴权、状态隔离与对外接口。在此之上另有**自带业务层**
+的平行渠道（`astudio2/`、`lingxi/`、`kuku/`、`dumate/`，以及 `KroWorkcn/`、`KroWork/`、
+`KBot/`、`QuWork2/`），不依赖上游插件网关，见下文
+[「平行渠道」](#平行渠道astudio2-lingxi-kuku-与-dumate)一节。
 
 <img width="1277" height="919" alt="总览界面" src="https://github.com/user-attachments/assets/b3fc1739-37b5-43b1-a927-78c4b706fec7" />
 
@@ -150,16 +151,52 @@ channels:
 
 ### 管理界面
 
-`/admin`（登录后）顶栏是三个一级页面：
+`/admin`（登录后）顶栏是四个一级页面：
 
 - **总览**（默认首页）：网关状态、网络代理生效提示条、今日用量、近 14 日趋势、渠道账号与余额、积分收支、
   模型分布、自动签到；
 - **渠道管理**：上游 Jet Hub 设置页 —— 左侧为各渠道（海外渠道实时展示 `全局` / `渠道` / `直连` 徽标），页头「网关」按钮可查看
   对外地址、复制 API Key 与模型清单，海外渠道可点击「渠道代理」独立配置出网方式，底部「设置 → 网络与代理」可管理全局代理与 `noProxy`（访问 `/settings` 会自动跳转至此弹窗）；
-- **调用方**：多把 Key 与分组授权（见下）。
+- **调用方**：多把 Key 与分组授权（见下）；
+- **插件市场**：浏览插件索引并安装 / 启停 / 卸载（见下）。
 
 顶栏右侧还有 **「回调修复」**（远程部署时第三方登录跳回 `127.0.0.1` 打不开，可让服务器
 本机重放）与**主题切换**（跟随系统 / 浅色 / 深色）。
+
+### 插件市场
+
+「插件市场」页把第三方插件装进本程序并**在本宿主内跑起来**：市场里点「安装」→ 确认框列出
+将下载的包与目标目录 → 装完自动启用；带 Web 面板的插件可直接点「面板」在后台内打开抽屉。
+
+- **索引源**：默认一个内置社区源（`plugin-market.json` 里 `builtin: true`），可再加任意
+  `index.json` URL、可禁用内置源、可删除自定义源；每个源最近一次的错误（HTTP 状态 + 原因）
+  直接显示在「索引源」页里；
+- **安装目录**：`<home>/plugins/<slug>/`，`slug` 由包名规范化（`@scope/name` → `scope__name`）；
+  **卸载 = 移入 `<home>/plugins/.trash/<slug>-<时间戳>/`**，不做物理删除；
+- **安装器**：spawn 随程序分发的 pnpm（`vendor/pnpm`；打包后在 `node_modules/pnpm`），
+  可用 `CODEARTS2API_PNPM_BIN` 覆盖；
+- **出网代理**：页头「代理」按钮可单独给插件市场配代理（见下），**索引拉取与插件安装都走它**；
+- **运行时隔离**：每个插件一个独立 cordis `Context`，「停用」= dispose 它自己的 fiber，
+  一个插件装载失败只会在它那一行显示错误与详情，不影响其它插件和后台本身。
+
+#### 插件市场的代理设置
+
+市场是唯一需要主动出网下载的功能，所以代理入口就放在它的页头（右侧「代理：直连 / 已启用」按钮）：
+
+- 打开即探测 **Windows 系统代理**与本地常见端口（`7897` / `7890` / `1080` / `10808` / `8080` / `10809`），
+  探到的直接列出来点选，不用去翻代理软件；
+- **支持只填端口**：输入 `7897` 等价于 `http://127.0.0.1:7897`（弹窗会显示最终地址后再保存）；
+  也支持 `http://` / `https://` / `socks5://` / `socks5h://` 与带认证的写法；
+- **先测后存**：「测试当前连接」会真的经该代理请求一次 registry，能发现「端口开着但上游不通」；
+- 生效范围是**整个插件市场**：索引拉取（`fetchViaProxy`）与 pnpm 安装（`npm_config_proxy`）
+  统一用它，**不读也不改**渠道级代理配置；
+- 优先级：**本页设置 > `HTTPS_PROXY` / `HTTP_PROXY` 环境变量 > 直连**；「清除设置」即回到跟随
+  环境变量的默认行为。设置保存在 `<home>/plugin-market.json` 的 `proxy` 字段。
+
+> ⚠️ 插件代码在页面上下文与 Node 进程内**等同本机可信代码**。市场只提供「可控的安装与
+> 可见的状态」，**不是沙箱** —— 不要装来源不明的索引。
+>
+> 无内置 pnpm 时（如自行裁剪了 `vendor/`）安装会明确报「本程序未内置 pnpm」，不会静默失败。
 ### 多把调用方 Key（分组授权）
 
 默认只有一把网关 Key。要「按人发 Key、按人限模型、按人看用量」时，用顶栏「调用方」页：
@@ -200,25 +237,44 @@ channels:
 `codearts/deepseek-v4.1-flash`），**必须带渠道前缀**，可用模型以 `GET /v1/models` 为准。
 支持 SSE 流式与 base64 内联图片输入。
 
-### 平行渠道：`astudio2/`、`lingxi/` 与 `kuku/`
+### 平行渠道：`astudio2/`、`lingxi/`、`kuku/` 与 `dumate/`
 
 「平行渠道」是在上游 Jet Hub 之外、由本仓库**自带业务层**的渠道：它不走上游插件网关，
 而是把 `/v1/chat/completions` 里 `model` 以特定前缀（如 `astudio2/`）开头的请求**分流到
-本仓库自己的网关**，其余请求仍反代 8326。当前有 `astudio2`、`lingxi`、`kuku` 三个平行渠道，
-模型 ID 形如 `astudio2/<slug>`、`lingxi/<slug>`、`kuku/<slug>`（如 `lingxi/glm-5.3`、
-`kuku/auto`），同样带渠道前缀、走 `/v1` 与网关 Key。管理入口在「渠道管理 → 左侧 rail 的
-『平行渠道』」分组里。
+本仓库自己的网关**，其余请求仍反代 8326。当前有 `astudio2`、`lingxi`、`kuku`、`dumate`
+四个平行渠道，模型 ID 形如 `astudio2/<slug>`、`lingxi/<slug>`、`kuku/<slug>`、
+`dumate/<slug>`（如 `lingxi/glm-5.3`、`kuku/auto`、`dumate/deepseek-v41-flash`），同样带
+渠道前缀、走 `/v1` 与网关 Key。管理入口在「渠道管理 → 左侧 rail 的『平行渠道』」分组里。
 
-三个渠道正好是**三套可复刻的模板**，新增渠道时按目标上游的复杂度挑一个：
+四个渠道正好是**四套可复刻的模板**，新增渠道时按目标上游的复杂度挑一个：
 
 | 模板       | 代表       | 适用上游                                                          | 体量                                  |
 | ---------- | ---------- | ----------------------------------------------------------------- | ------------------------------------- |
 | 重型业务层 | `astudio2` | 要登录换会话、有积分/权益、模型目录要自己排、请求要修复与降级     | `server/` 4 个子目录 + 7 个领域文件   |
 | 轻量翻译层 | `lingxi`   | 一条凭据就能用、上游直接给 SSE 流、只需把它翻成 OpenAI chunk      | `server/` 4 个子目录 + 9 个领域文件   |
 | 轻量翻译层 | `kuku`     | 网页端 Cookie 换三件套、每轮新建会话（无服务端上下文）、无原生工具 | `server/` 4 个子目录 + 10 个领域文件  |
+| 直通层     | `dumate`   | 上游网关就是标准 OpenAI（聊天/SSE/工具调用都不用改），只需换 token | `server/` 4 个子目录 + 8 个领域文件   |
 
 三者的**对外契约、装配点、备份并入方式完全一致**，只是内部复杂度不同 —— 具体照着抄哪几个
-文件，见[开发者：新增平行渠道](#开发者新增平行渠道三套模板)。
+文件，见[开发者：新增平行渠道](#开发者新增平行渠道四套模板)。
+
+#### 新增平行渠道：`KroWorkcn/`、`KroWork/`、`KBot/`、`QuWork2/`
+
+以下 4 个平行渠道参考私服项目 [`luocuiyu/PrivateServe`](https://github.com/luocuiyu/PrivateServe)
+的协议实现，管理接口分别为 `/admin/api/kroworkcn`、`/admin/api/krowork`、
+`/admin/api/kbot`、`/admin/api/quwork2`，账号池/模型目录/网关分流/备份子结构完全沿用上述契约：
+
+| 模型分组（前缀） | 渠道 | 登录 / 凭据 | 说明 |
+| --- | --- | --- | --- |
+| `KroWorkcn/` | KroWork 国内版 | 浏览器 OAuth（PKCE，回调 `127.0.0.1:17321/callback`）+ 手动导入 ID Token | 模型目录 `/config/model-map`，支持多账号、每日积分签到 |
+| `KroWork/` | KroWork 国际版 | 同上（国际地区） | 模型与积分独立于国内版；设置页支持 HTTP/HTTPS/SOCKS5(5H) 代理（可测试连接、持久化） |
+| `KBot/` | 夸克 KBot | 从本机夸克浏览器导入凭据（缺签名材料时自动用夸克内核 CDP 采集），或手动导入 | 请求带夸克签名头；支持额度查询、多账号切换与 OpenAI 工具调用（tools/tool_calls） |
+| `QuWork2/` | QuWork | 网页登录（CDP 读取 `quwork-chat-auth`），或手动导入 `llmToken` / `accessToken` | 支持多账号登录/轮换/指定账号、积分查询与每日签到 |
+
+- 每个渠道都支持在管理面板里手动粘贴 JSON 凭据导入、重复登录添加多个账号、指定当前账号、账号启停/改名/删除/刷新/测试、模型可见性开关与备份导出/导入。
+- Jet Hub 设置里的「备份 / 导出」会同步写入全部平行渠道子结构（`astudio2`/`lingxi`/`kuku`/`dumate`/`kroworkcn`/`krowork`/`kbot`/`quwork2`），「恢复」时一并按合并/替换导入。
+- 带有效期的临时凭据到期后需重新登录；备份文件里的凭据为明文，请按敏感信息保管。
+- 渠道管理页左侧「平行渠道」分组里会多出这 4 行；路由页面为 `/kroworkcn`、`/krowork`、`/kbot`、`/quwork2`。
 
 #### astudio2 概览
 
@@ -367,19 +423,86 @@ astudio2 账号跟着**上游「设置 → 备份与恢复」一起走**：备�
 **参考项目**：协议语义来自 `kuku2api-main`（独立实现参考，本项目用 TypeScript 重写，
 不复制其代码）。
 
-#### 开发者：新增平行渠道（三套模板）
+#### dumate 概览
 
-先选模板，再照抄。三个渠道的**外层契约完全一致**（见下面「三个接入点」），差别只在
+百度搭子（网页端 `www.dumate.cn`）的协议移植实现，模型 ID 形如 `dumate/<slug>`（如
+`dumate/model-text`、`dumate/deepseek-v41-flash`），同样走 `/v1` 与网关 Key。
+
+**与其它三个渠道最大的不同**：上游模型网关本身就是标准 OpenAI 协议
+（`dumate-svc.baidu.com/gateway/apis/v1/chat/completions`），所以聊天**直通** —— 不压平
+prompt、不翻译 SSE、不需要工具调用的文本协议转换（`gateway/translate.ts` 里只剩本地错误
+形状）。私有部分只有鉴权：网页 Cookie 换一把约 1 小时的 bearer token，到期前 5 分钟自动换新。
+
+**账号**：只支持「浏览器登录」 —— 在服务同机拉起独立 profile 的 Chromium 走百度 SSO
+（`login.bce.baidu.com`），登录后必须真正落到 `console.bce.baidu.com` 的两个地址，让服务端
+种下 `bce-long-term-sessionid`（缺它调 `/api/dumate/*` 一律 401），再由 CDP 读 HttpOnly Cookie
+直接入池。也支持从上游「备份与恢复」导入（见下）。
+
+> ⚠️ **浏览器抓到的 Cookie 要全量保留，不能按鉴权白名单裁**：上游除 passport 的 `BDUSS` 外
+> 还依赖 console 域会话 Cookie（`bce-long-term-sessionid`），裁到 10 项白名单会稳定 401。
+> `fromBrowserCookies` 因此只做「丢空值 + 同名取 domain 更具体者」；`normalizeCookie` 的白名单
+> 留给「粘贴进来的整段 Cookie 头」这类不可信入口。CDP 拿到的 Cookie 是刚登录的新鲜凭证，
+> **直接入池不等验活**（验活失败不该让「登录成功但账号池是空的」），随后后台 `refresh()`
+> 补昵称与积分。
+
+**签到与积分**：`points/loginBonus` 领每日签到（**空 POST**，网页端不带请求体，带 `{}` 会被
+上游按另一条分支处理）；`activity/growth-plan/tasks` 查任务面板，`task/complete` 逐个提交
+（任务要先查出 `task_id`）。余额来自 `points/quota_overview`（必须带
+`clientType` 与 `timezone` 两个查询参数），口径是 **`totalPoints - usedPoints`**；解析不到就
+保持旧值，**不写 0**。账号面板的「刷新」会同时签票与查积分。
+
+> ⚠️ **网页接口必须带 `X-Dumate-Client-Type: web`、`Origin`、`Referer: <base>/app`**：缺了会
+> 被上游网关回 `403 {"error":"forbidden"}` —— 文案看着像 Cookie 失效，实际与 Cookie 无关。
+> 本模块只把 **401** 判为凭证失效；403 视为网关层拒绝，换域重试（见下）。
+
+> ⚠️ **两个生产域的差异（已内置容灾）**：`www.dumate.cn` 对 `activity/growth-plan/*` 固定回
+> 网关层裸 403、对 `points/quota_overview` 回 `200 + content-length:0`；同一份 Cookie 换
+> `dumate.baidu.com` 就正常。所以 `webCall` 在「裸 403 / GET 空 200」时换域重试；**POST 有副
+> 作用，空体不换域**（避免签到被重放两次）。回落只在 base 本身属于生产域时启用，自建/测试
+> 环境不会把 Cookie 重放到生产域。
+
+**模型目录**：上游把列表写死在前端，没有可拉取的接口 —— 这里是**常量快照**
+（`shared/constants.ts` 的 `DUMATE_MODELS`，2026-12-07 抄录），因此没有「刷新目录」接口，
+只支持逐个隐藏。`/v1/models` 按 OpenAI 标准字段输出 `context_window` / `max_tokens` / `input`。
+
+**自动任务**：设置里可开「每日自动签到」并指定 0–23 时的签到时刻（同一天不重复签）；
+保活（`refresh` 换 token）按分钟间隔，`0` 表示关闭。调度每 5 分钟看一次「该不该做」，
+容器休眠后恢复也不会漏。
+
+**管理接口**（`/admin/api/dumate`，需管理密钥）：
+
+| 分组   | 端点                                                                                                                          |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| 账号   | `GET /accounts`、`PATCH /accounts/:id`、`DELETE /accounts/:id`、`POST /accounts/:id/{refresh,test,checkin}`、`GET /accounts/:id/board` |
+| 浏览器 | `POST /accounts/browser/start`、`GET /accounts/browser/poll`、`POST /accounts/browser/cancel`                                  |
+| 签到   | `POST /checkin`（全部账号）                                                                                                    |
+| 模型   | `GET /models`、`POST /models/visibility`                                                                                       |
+| 设置   | `GET /settings`、`PUT /settings`、`GET /endpoint`、`GET /system`                                                               |
+| 备份   | `GET /export`、`POST /import`                                                                                                  |
+
+**备份与恢复**：与其它渠道一致，跟着上游「设置 → 备份与恢复」走，备份文件里多一段 `dumate`
+子结构（`format: "dumate/accounts"`）；`replace` 整体替换、`merge` 按 `uk`（`BDUSS` 的稳定
+摘要）跳过已存在项。导入**不验活**，账号先标 `sessionOk=false`，由探活/保活转正。
+
+> ⚠️ 凭据同样是明文进备份（密文的 AAD 绑本机 `secret.key`，跨机解不开），备份文件请按
+> 敏感信息保管。
+
+**参考项目**：协议语义来自 `dumate2api-main`（独立实现参考，本项目用 TypeScript 重写，
+不复制其代码）。
+
+#### 开发者：新增平行渠道（四套模板）
+
+先选模板，再照抄。四个渠道的**外层契约完全一致**（见下面「三个接入点」），差别只在
 `server/` 里有多少业务。按目标上游挑一个当母本：
 
-| 契约项   | `astudio2`（重型）                                                               | `lingxi`（轻量）                                       | `kuku`（轻量）                                          |
-| -------- | -------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------- |
-| 工厂     | `createAstudio2({ home, logger })`                                               | `createLingxi({ dataDir, config?, version? })`         | `createKuku({ dataDir, config?, version? })`            |
-| 聊天     | `handleChat({ res, body, caller, signal }) => Promise<boolean>`（返回是否已接管） | `handleChat(res, body, model, signal) => Promise<void>` | `handleChat(res, body, model, signal) => Promise<void>` |
-| 模型     | `listModels() => any[]`                                                          | `listModels() => any[]`                                | `listModels() => any[]`                                 |
-| 管理 API | `router` 挂 `/admin/api/astudio2`                                                | `router` 挂 `/admin/api/lingxi`                        | `router` 挂 `/admin/api/kuku`                           |
-| 备份     | `exportAstudioBackup(store, masterKey)` / `importAstudioBackup(...)`             | `exportBundle()` / `importBundle(raw, mode)`           | `exportBundle()` / `importBundle(raw, mode)`            |
-| 数据目录 | `<home>/astudio2`                                                                | `<home>/lingxi`                                        | `<home>/kuku`                                           |
+| 契约项   | `astudio2`（重型）                                                               | `lingxi`（轻量）                                       | `kuku`（轻量）                                          | `dumate`（直通）                                        |
+| -------- | -------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------- |
+| 工厂     | `createAstudio2({ home, logger })`                                               | `createLingxi({ dataDir, config?, version? })`         | `createKuku({ dataDir, config?, version? })`            | `createDumate({ dataDir, config?, version? })`          |
+| 聊天     | `handleChat({ res, body, caller, signal }) => Promise<boolean>`（返回是否已接管） | `handleChat(res, body, model, signal) => Promise<void>` | `handleChat(res, body, model, signal) => Promise<void>` | `handleChat(res, body, model, signal) => Promise<void>` |
+| 模型     | `listModels() => any[]`                                                          | `listModels() => any[]`                                | `listModels() => any[]`                                 | `listModels() => any[]`                                 |
+| 管理 API | `router` 挂 `/admin/api/astudio2`                                                | `router` 挂 `/admin/api/lingxi`                        | `router` 挂 `/admin/api/kuku`                           | `router` 挂 `/admin/api/dumate`                         |
+| 备份     | `exportAstudioBackup(store, masterKey)` / `importAstudioBackup(...)`             | `exportBundle()` / `importBundle(raw, mode)`           | `exportBundle()` / `importBundle(raw, mode)`            | `exportBundle()` / `importBundle(raw, mode)`            |
+| 数据目录 | `<home>/astudio2`                                                                | `<home>/lingxi`                                        | `<home>/kuku`                                           | `<home>/dumate`                                         |
 
 **模板 A（`astudio2`）：上游要登录、有积分/权益、请求要修复与降级**
 
@@ -438,7 +561,27 @@ src/modules/kuku/
     └── config / logger / scheduler / util
 ```
 
-**三个接入点（三套模板共用）**
+**模板 D（`dumate`）：上游就是 OpenAI 协议，主要工作在鉴权与容灾**
+
+```text
+src/modules/dumate/
+├── index.ts            # createDumate()：契约出口 + 全部管理路由
+├── shared/             # constants.ts（上游基址/网页端点/模型快照）、types.ts（跨端类型）
+└── server/
+    ├── upstream/       # client（Cookie → token，带域容灾 + 请求头）/ cookie（全量去重 + 白名单）/
+    │                   #   points（totalPoints - usedPoints）
+    ├── gateway/        # chat 编排（直通上游 OpenAI 网关）/ translate（只剩本地错误形状）
+    ├── store/          # state 落盘（atomic / schema）
+    ├── crypto/         # secretbox（AAD 绑本机 secret.key）
+    ├── accounts.ts     # 入池、刷新（顺带查积分）、探活
+    ├── catalog.ts      # 静态模型目录 + 可见性
+    ├── checkin.ts      # 每日签到 / 成长计划任务 / 面板
+    ├── browser-login.ts # SSO → console 落会话 → CDP 抓 HttpOnly Cookie
+    ├── backup.ts       # 备份子结构
+    └── config / logger / scheduler / util
+```
+
+**三个接入点（四套模板共用）**
 
 1. `src/server.ts` 装配：
 
@@ -446,6 +589,7 @@ src/modules/kuku/
 const astudio2 = await createAstudio2({ home: host.home, logger })
 const lingxi = await createLingxi({ dataDir: join(host.home, "lingxi") })
 const kuku = await createKuku({ dataDir: join(host.home, "kuku") })
+const dumate = await createDumate({ dataDir: join(host.home, "dumate") })
 const { proxyToGateway } = createGatewayController({
   host,
   callerGate,
@@ -454,10 +598,12 @@ const { proxyToGateway } = createGatewayController({
   astudio2,
   lingxi,
   kuku,
+  dumate,
 })
 adminApi.use("/api/astudio2", adminGuard, astudio2.router)
 adminApi.use("/api/lingxi", adminGuard, lingxi.router)
 adminApi.use("/api/kuku", adminGuard, kuku.router)
+adminApi.use("/api/dumate", adminGuard, dumate.router)
 ```
 
 2. `src/modules/gateway/gateway.controller.ts` 分流（在 `proxyToGateway` 里）：
@@ -475,9 +621,9 @@ adminApi.use("/api/kuku", adminGuard, kuku.router)
 - 导入：取出子结构各自导入 → 从 `payload` 里 `delete` 掉再转发上游 → 把导入结果并回响应；
 - 子结构解析失败只记 `xxxError`，**不能**拖垮上游账号池的导入。
 
-**前端接入（三套共用）**
+**前端接入（四套共用）**
 
-1. `web/api/<channel>.ts` —— API 封装（对齐 `web/api/astudio2.ts` / `web/api/lingxi.ts` / `web/api/kuku.ts`）；
+1. `web/api/<channel>.ts` —— API 封装（对齐 `web/api/astudio2.ts` / `web/api/lingxi.ts` / `web/api/kuku.ts` / `web/api/dumate.ts`）；
 2. `web/pages/<channel>/index.tsx`（+ `*.module.less`）—— 页面本体；
 3. `web/routes.tsx` —— `lazy(() => import("./pages/<channel>/index"))` + 一条路由；
 4. `web/pages/channels/<Channel>RailGroup.tsx`（+ `.module.less`）—— 渠道页左侧 rail 分组。

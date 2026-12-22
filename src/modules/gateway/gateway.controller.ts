@@ -39,6 +39,7 @@ export function createGatewayController({
   lingxi,
   kuku,
   dumate,
+  extraChannels = [],
 }: any) {
   const resolveGatewayTarget = createGatewayTargetResolver({ host })
   /**
@@ -105,7 +106,7 @@ export function createGatewayController({
     // 鉴权已完成（callerGate.inspect），这里只做请求体解析与分流。
     /** 已读进内存的请求体：分流未命中时必须复用它转发，不能再把已消费的流交给 fetch。 */
     let bufferedBody: Buffer | undefined
-    if ((astudio2 || lingxi || kuku || dumate) && url.pathname === "/v1/chat/completions") {
+    if ((astudio2 || lingxi || kuku || dumate || extraChannels.length > 0) && url.pathname === "/v1/chat/completions") {
       let bodyBuf = gateBody
       if (bodyBuf === undefined && hasBody) {
         const chunks: any[] = []
@@ -162,6 +163,16 @@ export function createGatewayController({
           await dumate.handleChat(response, parsed, parsed.model, request.aborted ? AbortSignal.abort() : undefined)
           return
         }
+        for (const channel of extraChannels) {
+          if (!parsed || typeof parsed.model !== "string" || !parsed.model.startsWith(`${channel.prefix}/`)) continue
+          // 同样不走上游网关：Bearer Key 只能在这里核。
+          if (!gateEntry && !(await locallyAuthorized(request))) {
+            sendAdminJson(response, 401, INVALID_KEY_BODY)
+            return
+          }
+          await channel.handleChat(response, parsed, parsed.model, request.aborted ? AbortSignal.abort() : undefined)
+          return
+        }
       }
     }
 
@@ -194,6 +205,7 @@ export function createGatewayController({
         ...(lingxi ? lingxi.listModels() : []),
         ...(kuku ? kuku.listModels() : []),
         ...(dumate ? dumate.listModels() : []),
+        ...extraChannels.flatMap((channel: any) => channel.listModels()),
       ]
       let upstreamData: any[] | null = null
       let upstreamObject: unknown

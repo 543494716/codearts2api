@@ -6,7 +6,7 @@
 export const SECURITY_HEADERS = {
   // 极验 v3 会注入脚本、iframe、图片、样式与上报请求，域名与其官方 CSP 建议一致。
   "content-security-policy": [
-    "default-src 'self'",
+    "default-src 'none'",
     "script-src 'self' https://static.geetest.com https://*.geetest.com https://*.geevisit.com",
     "style-src 'self' 'unsafe-inline' https://static.geetest.com https://*.geetest.com https://*.geevisit.com",
     "img-src 'self' data: blob: https://*.geetest.com https://*.geevisit.com",

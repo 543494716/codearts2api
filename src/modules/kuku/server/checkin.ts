@@ -1,4 +1,5 @@
 import { KUKU_CLAIM_TASKS, KUKU_FREEPOINT, KUKU_TASK_LABELS } from "../shared/constants.ts"
+import { appendParallelCheckin } from "../../parallel-kit/checkin-log.ts"
 import type { CheckinBoard, CheckinResult, CheckinTask } from "../shared/types.ts"
 import type { AccountService } from "./accounts.ts"
 import type { Logger } from "./logger.ts"
@@ -49,7 +50,7 @@ export class CheckinService {
    * 幂等：已领过的任务上游返回 `BADGE_ALREADY_RECEIVED` 或 `reward_point=0`，
    * 这里只在 `SUCCESS && reward_point > 0` 时累加，重复调用不会虚报积分。
    */
-  async claim(accountId: string, signal?: AbortSignal): Promise<CheckinResult> {
+  async claim(accountId: string, signal?: AbortSignal, mode: "manual" | "auto" = "manual"): Promise<CheckinResult> {
     const account = this.deps.accounts.require(accountId)
     const result: CheckinResult = {
       accountId: account.id,
@@ -68,6 +69,16 @@ export class CheckinService {
       result.error = error instanceof Error ? error.message : String(error)
       this.deps.accounts.markFailure(account.id, result.error, {
         invalid: error instanceof KukuError && error.code === "auth_invalid",
+      })
+      appendParallelCheckin({
+        channel: "kuku",
+        channelName: "酷酷",
+        accountId: account.id,
+        accountName: account.name,
+        mode,
+        state: "error",
+        message: result.error,
+        points: 0,
       })
       return result
     }
@@ -114,6 +125,17 @@ export class CheckinService {
     const summary = result.claimed.length > 0 ? `+${result.pointsDelta} 积分` : (notes[0] ?? "今天已领过")
     this.deps.store.recordCheckin(account.id, { day, result: summary, delta: result.pointsDelta, at: Date.now() })
     this.deps.store.updateAccount(account.id, { lastClaimAt: Date.now(), statusNote: summary })
+    const failed = notes.some((note) => /errno=|失败|异常|超时|timeout|network|fetch/i.test(note))
+    appendParallelCheckin({
+      channel: "kuku",
+      channelName: "酷酷",
+      accountId: account.id,
+      accountName: account.name,
+      mode,
+      state: result.claimed.length > 0 ? "done" : failed ? "error" : "skipped",
+      message: summary,
+      points: result.pointsDelta,
+    })
     this.deps.log.info("签到完成", { account: account.name, delta: result.pointsDelta, claimed: result.claimed })
     return result
   }

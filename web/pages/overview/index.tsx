@@ -3,6 +3,7 @@
  */
 import { useOverviewData } from "../../hooks/useOverviewData"
 import { NetworkProxyNotice } from "./NetworkProxyNotice"
+import { ParallelCheckinSection } from "./ParallelCheckinSection"
 import {
   AccountsSection,
   AlertsSection,
@@ -102,6 +103,9 @@ export default function Overview({ active = true }: { active?: boolean }) {
               <ModelsSection data={snapshot} />
               <div className={styles.full}>
                 <CheckinSection data={snapshot} />
+              </div>
+              <div className={styles.full}>
+                <ParallelCheckinSection active={active} reloadToken={snapshot.generatedAt} />
               </div>
             </>
           ) : error ? (

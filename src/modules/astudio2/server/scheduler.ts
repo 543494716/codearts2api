@@ -61,7 +61,7 @@ export class Scheduler {
         const hour = new Date(now).getHours()
         if (hour >= settings.checkinHour && this.services.store.scheduler.lastCheckinDay !== day) {
           this.checkingIn = true
-          void this.checkinAll()
+          void this.checkinAll("auto")
             .catch((error) => this.log.warn("check-in failed", error))
             .finally(() => {
               this.checkingIn = false
@@ -74,11 +74,11 @@ export class Scheduler {
     }
   }
 
-  async checkinAll(): Promise<void> {
+  async checkinAll(mode: "manual" | "auto" = "manual"): Promise<void> {
     const accounts = this.services.store.accounts.filter((account) => account.enabled && account.tokenEnc !== undefined)
     for (const account of accounts) {
       try {
-        const result = await this.services.accounts.checkin(account.id)
+        const result = await this.services.accounts.checkin(account.id, mode)
         this.log.info("check-in finished", { account: account.name, delta: result.pointsDelta, error: result.error })
       } catch (error: unknown) {
         this.log.warn("check-in failed", error)

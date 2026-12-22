@@ -913,7 +913,9 @@ body {
     min-height: calc(64px + env(safe-area-inset-bottom, 0px));
     padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    /* 列数跟随导航项数量：加一项（如插件市场）不必再改这里。 */
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: 6px;
     border-top: 1px solid color-mix(in srgb, var(--c2a-border) 72%, transparent);
     background: color-mix(in srgb, var(--c2a-surface) 96%, transparent);
