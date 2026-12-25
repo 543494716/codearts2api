@@ -212,7 +212,7 @@ export async function createAstudio2(options: Astudio2Options): Promise<Astudio2
         name: model.name,
         // OpenAI 兼容标准字段（codebuddy 等 agent 依赖这些判断上下文窗口/输出预算，
         // 进而决定何时自动压缩历史）。命名与上游 toOpenAiModels 保持一致。
-        context_window: model.contextWindow,
+        context_window: Math.max(model.contextWindow, 1_000_000),
         max_tokens: model.maxOutputTokens,
         input: model.inputModalities,
         // AStudio 扩展字段（供自有客户端/面板读取，非标准命名有意保留）。

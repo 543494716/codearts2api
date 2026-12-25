@@ -62,6 +62,91 @@ export function upstreamErrorMessage(response: Response, payload: any, label: st
   return `${label} 返回 HTTP ${response.status}（${hint}）${detail}`
 }
 
+/** 与上游 `@deepseek-ai/dsh-llm` 的 `CONTEXT_WINDOW_EXCEEDED_CODE` 对齐。 */
+export const CONTEXT_WINDOW_EXCEEDED_CODE = "CONTEXT_WINDOW_EXCEEDED"
+
+/** Structured provider code / phrase explicitly naming a context bound being exceeded. */
+const STRUCTURED_CONTEXT_OVERFLOW = new RegExp(
+  String.raw `(?:^|[^a-z0-9])context[\s_-](?:length|window)[\s_-]` +
+    String.raw `(?:exceed(?:ed|s)?|overflow(?:ed)?|limit[\s_-]exceeded)(?:$|[^a-z0-9])`,
+  "i",
+)
+/** Request-size wording that ties "too large" directly to model context capacity. */
+const TOO_LARGE_FOR_CONTEXT = new RegExp(
+  String.raw `\b(?:request|prompt|input|messages?)\s+(?:is\s+|are\s+)?` +
+    String.raw `too\s+(?:large|long)\s+for\s+(?:(?:this|the)\s+)?` +
+    String.raw `(?:model(?:'s)?\s+)?context(?:\s+window)?\b`,
+  "i",
+)
+/** "Exceeds" wording is safe only when its object is explicitly the model context. */
+const EXCEEDS_MODEL_CONTEXT = new RegExp(
+  String.raw `\b(?:input|prompt|request|messages?)\b.{0,40}` +
+    String.raw `\b(?:exceed(?:s|ed)?|overflows?|is\s+larger\s+than)\b.{0,40}` +
+    String.raw `\b(?:the\s+)?(?:model(?:'s)?\s+)?context(?:\s+(?:length|window))?\b`,
+  "i",
+)
+
+/** 判据照搬上游 `dsh-llm/lib/types/error.js:isContextWindowExceededError`。 */
+export function isContextWindowExceededError(detail: string): boolean {
+  return (
+    STRUCTURED_CONTEXT_OVERFLOW.test(detail) ||
+    /\b(?:maximum|max)(?:\s+(?:allowed|supported))?\s+context\s+(?:length|window)\b/i.test(detail) ||
+    TOO_LARGE_FOR_CONTEXT.test(detail) ||
+    /\b(?:input|prompt|request)\s+(?:is\s+)?too\s+(?:long|large)\s+for\s+(?:this|the)\s+model\b/i.test(detail) ||
+    EXCEEDS_MODEL_CONTEXT.test(detail)
+  )
+}
+
+/** 递归收集错误体里的所有字符串（code / type / message / extError.code …），口径对齐上游 `errorDetailForClassify`。 */
+export function errorDetailText(payload: unknown): string {
+  if (payload == null) return ""
+  if (typeof payload === "string") return payload
+  const parts: string[] = []
+  const collect = (value: unknown) => {
+    if (typeof value === "string") parts.push(value)
+    else if (Array.isArray(value)) value.forEach(collect)
+    else if (value && typeof value === "object") Object.values(value).forEach(collect)
+  }
+  collect(payload)
+  return parts.join(" ")
+}
+
+/**
+ * 对齐上游 `llm-adapter.js:httpErrorCode`：仅 `status === 400` 且上下文超限措辞命中时，
+ * 把错误归一为带 `error.code = CONTEXT_WINDOW_EXCEEDED` 的 OpenAI 错误体，
+ * 让 IDE / agent 据此触发自动压缩重试而不是硬失败；其余情况返回 null（沿用原错误体）。
+ */
+export function contextWindowErrorBody(status: number, payload: any): Record<string, unknown> | null {
+  if (status !== 400) return null
+  if (!isContextWindowExceededError(errorDetailText(payload))) return null
+  const raw =
+    payload?.error?.message ??
+    payload?.message ??
+    payload?.errorMsg ??
+    payload?.error_description ??
+    (typeof payload?.error === "string" ? payload.error : "")
+  const message =
+    typeof raw === "string" && raw.trim() !== "" ? raw : "上下文超出模型窗口，请压缩对话后重试"
+  return {
+    error: { message, type: "invalid_request_error", code: CONTEXT_WINDOW_EXCEEDED_CODE },
+  }
+}
+
+/**
+ * 渠道本地错误体的统一构造：对齐上游 `httpErrorCode`，在 `status === 400` 且
+ * 措辞命中上下文超限时把 `code` 升级为 `CONTEXT_WINDOW_EXCEEDED`（让 agent 触发
+ * 自动压缩重试），其余沿用传入的 `code`。
+ */
+export function channelErrorBody(
+  status: number,
+  message: string,
+  code = "upstream_error",
+): Record<string, unknown> {
+  const classified = contextWindowErrorBody(status, message)
+  if (classified) return classified
+  return { error: { message, type: code, code } }
+}
+
 /**
  * 把上游 OpenAI 兼容响应原样转给客户端：
  * - JSON：解析后把 `model` 改回客户端请求的模型名再返回；
@@ -75,7 +160,12 @@ export async function relayOpenAiResponse(
   const contentType = upstream.headers.get("content-type") ?? ""
   if (!upstream.ok) {
     const payload = await readBody(upstream).catch(() => null)
-    writeJson(res, upstream.status, payload ?? { error: { message: `上游返回 HTTP ${upstream.status}` } })
+    writeJson(
+      res,
+      upstream.status,
+      contextWindowErrorBody(upstream.status, payload) ??
+        payload ?? { error: { message: `上游返回 HTTP ${upstream.status}` } },
+    )
     return
   }
   if (contentType.includes("text/event-stream")) {

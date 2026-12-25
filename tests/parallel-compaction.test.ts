@@ -44,7 +44,8 @@ test("上下文窗口优先取显式值，其次从目录解析，缺失时回�
   ]
   assert.equal(resolveContextWindow({ model: "scnet/deepseek-v3", catalog }), 64_000)
   assert.equal(resolveContextWindow({ model: "chat/gpt", catalog }), 16_000)
-  assert.ok(resolveContextWindow({ model: "unknown" }) > 0)
+  assert.equal(resolveContextWindow({ model: "unknown" }), 200_000)
+  assert.equal(resolveContextWindow({ model: "x/y", catalog: [{ id: "x/y", max_tokens: 8_192 }] }), 200_000)
 })
 
 test("短对话不触发压缩", () => {
@@ -98,4 +99,27 @@ test("消息条数超上限也触发压缩", () => {
   const result = compactOpenAiBody(body, opts)
   assert.equal(result.compacted, true)
   assert.ok(body.messages.length < messages.length)
+})
+
+test("单条超大 tool 结果就地限幅并压到窗口内，保持工具配对", () => {
+  const huge = "整文件内容".repeat(30_000)
+  const messages: Record<string, any>[] = [
+    { role: "system", content: "你是编码助手" },
+    ...toolRound(1),
+    { role: "user", content: "读取 index.ts" },
+    {
+      role: "assistant",
+      content: "",
+      tool_calls: [
+        { id: "call_huge", type: "function", function: { name: "read_file", arguments: "{}" } },
+      ],
+    },
+    { role: "tool", tool_call_id: "call_huge", content: huge },
+  ]
+  const body = { messages, tools: [{ type: "function", function: { name: "read_file" } }] }
+  const result = compactOpenAiBody(body, opts)
+  assert.equal(result.compacted, true)
+  assert.ok(result.estimatedAfter <= 32_000 - 4_096)
+  assert.equal(pairingsOk(body.messages), true)
+  assert.equal(body.tools.length, 1)
 })

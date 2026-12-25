@@ -14,8 +14,8 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
+import { applyDefaultReasoningEffort } from "../parallel-kit/effort.ts"
 import type { ParallelChannel } from "../parallel-kit/types.ts"
-import { compactOpenAiBody } from "../parallel-kit/compaction.ts"
 import { createTeleagent, TELEAGENT_ALIASES, TELEAGENT_PREFIX } from "./index.ts"
 
 export const TELEAGENT_STANDALONE_DEFAULT_HOST = "127.0.0.1"
@@ -169,31 +169,12 @@ export async function createTeleagentStandalone(
       )
       return
     }
+    // agent 未指定思考程度时默认 high，已指定则尊重 agent 设置。
+    applyDefaultReasoningEffort(body)
     const controller = new AbortController()
     res.on("close", () => {
       if (!res.writableEnded) controller.abort()
     })
-    // 与主服务网关一致：独立入口转发前同样按模型目录的 context_window 压缩历史，
-    // 避免长会话超出上下文被上游拒收（规则见 parallel-kit/compaction.ts）。
-    if (Array.isArray(body.messages)) {
-      let catalog: any[] = []
-      try {
-        catalog = channel.listModels()
-      } catch {
-        catalog = []
-      }
-      const compression = compactOpenAiBody(body, {
-        model,
-        catalog,
-        maxOutputTokens: body.max_tokens ?? body.max_completion_tokens,
-      })
-      if (compression.compacted) {
-        console.error(
-          `[parallel] compacted conversation: channel=${TELEAGENT_PREFIX} removed=${compression.removed} ` +
-            `tokens=${compression.estimatedBefore}->${compression.estimatedAfter} model=${model}`,
-        )
-      }
-    }
     await channel.handleChat(res, body, model, controller.signal)
   })
 

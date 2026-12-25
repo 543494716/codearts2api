@@ -748,7 +748,7 @@ export async function createScnet(options: { dataDir: string }): Promise<Paralle
           created: 0,
           owned_by: SCNET_PREFIX,
           name: model.name,
-          ...(model.contextLength > 0 ? { context_window: model.contextLength } : {}),
+          context_window: Math.max(model.contextLength, 1_000_000),
           input: model.supportsImages ? ["text", "image"] : ["text"],
           supports_tools: model.supportsToolCall,
           supports_reasoning: model.supportsReasoning,

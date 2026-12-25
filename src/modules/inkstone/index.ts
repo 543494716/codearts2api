@@ -1343,7 +1343,7 @@ export async function createInkstone(options: { dataDir: string }): Promise<Para
           created: 0,
           owned_by: INKSTONE_PREFIX,
           name: model.name,
-          ...(model.contextWindow > 0 ? { context_window: model.contextWindow } : {}),
+          context_window: Math.max(model.contextWindow, 1_000_000),
           input: model.images ? ["text", "image"] : ["text"],
           supports_tools: model.toolCall,
           supports_reasoning: model.reasoning,

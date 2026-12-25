@@ -94,8 +94,10 @@ export function completion(
   }
 }
 
-export function errorBody(message: string, code = "upstream_error"): Record<string, unknown> {
-  return { error: { message, type: code, code } }
+import { channelErrorBody } from "../../../parallel-kit/http.ts"
+
+export function errorBody(message: string, code = "upstream_error", status = 502): Record<string, unknown> {
+  return channelErrorBody(status, message, code)
 }
 
 export function sseLine(payload: unknown): string {

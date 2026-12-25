@@ -6,7 +6,12 @@
  */
 import { createCipheriv, randomBytes } from "node:crypto"
 
-import { fetchWithTimeout } from "../parallel-kit/http.ts"
+import {
+  CONTEXT_WINDOW_EXCEEDED_CODE,
+  errorDetailText,
+  fetchWithTimeout,
+  isContextWindowExceededError,
+} from "../parallel-kit/http.ts"
 
 /* ---------------------------------------------------------------- 常量 */
 
@@ -416,7 +421,7 @@ export async function llmRequest(
 /* ---------------------------------------------------------------- 错误分类 */
 
 export interface ScnetErrorClass {
-  kind: "token_expired" | "quota_limited" | "fatal"
+  kind: "token_expired" | "quota_limited" | "context_window_exceeded" | "fatal"
   status: number
   message: string
 }
@@ -440,7 +445,9 @@ export function classify(status: number, body: any): ScnetErrorClass {
         ? "quota_limited"
         : status === 429
           ? "quota_limited"
-          : "fatal"
+          : status === 400 && isContextWindowExceededError(errorDetailText(body))
+            ? "context_window_exceeded"
+            : "fatal"
   const mapped =
     kind === "token_expired"
       ? 401
@@ -464,7 +471,9 @@ export function upstreamFail(status: number, body: any): ScnetErrorLike {
         ? classified.status === 402
           ? "quota_exhausted"
           : "rate_limited"
-        : "upstream_error"
+        : classified.kind === "context_window_exceeded"
+          ? CONTEXT_WINDOW_EXCEEDED_CODE
+          : "upstream_error"
   const message = classified.message !== "" ? classified.message : `SCNet 上游返回 HTTP ${status}`
   return scnetFail(message, classified.status, code)
 }

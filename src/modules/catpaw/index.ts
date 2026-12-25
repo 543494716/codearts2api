@@ -695,7 +695,7 @@ export async function createCatpaw(options: { dataDir: string }): Promise<Parall
           created: 0,
           owned_by: CATPAW_PREFIX,
           name: model.name,
-          ...(model.contextWindow > 0 ? { context_window: model.contextWindow } : {}),
+          context_window: Math.max(model.contextWindow, 1_000_000),
           input: model.images ? ["text", "image"] : ["text"],
           supports_tools: true,
           supports_reasoning: model.reasoning,

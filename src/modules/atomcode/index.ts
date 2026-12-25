@@ -1025,7 +1025,7 @@ export async function createAtomCode(options: AtomCodeOptions): Promise<Parallel
         name: model.key,
         description: `${model.contextWindow} ctx`,
         rawId: model.rawId,
-        context_window: model.contextWindow,
+        context_window: Math.max(model.contextWindow, 1_000_000),
         max_tokens: model.maxOutput,
         vision: model.vision,
         reasoning_effort_levels: model.levels,

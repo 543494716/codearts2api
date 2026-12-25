@@ -7,7 +7,7 @@ import type { StateStore } from "./store/state.ts"
  * 模型元数据都是**估计值**：上游 `/v1/models` 不给 context/max_tokens，
  * 这里按网页端已知能力给保守常量，不伪造成实测数据。
  */
-const CONTEXT_WINDOW = 131072
+const CONTEXT_WINDOW = 1_000_000
 const MAX_OUTPUT_TOKENS = 8192
 
 const DESCRIPTIONS: Record<string, string> = {

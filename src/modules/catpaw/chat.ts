@@ -5,6 +5,7 @@
 import { createHash, randomBytes } from "node:crypto"
 import type { ServerResponse } from "node:http"
 
+import { channelErrorBody } from "../parallel-kit/http.ts"
 import { converse, UpstreamError, type TurnAnswer } from "./conversation.ts"
 import { DEFAULT_MODEL, gatewayClient, isExpiredError } from "./protocol.ts"
 import type { Registry } from "./registry.ts"
@@ -40,7 +41,7 @@ function sendSse(res: ServerResponse, payload: any): void {
 }
 
 function errorResponse(res: ServerResponse, status: number, message: string, type = "upstream_error"): void {
-  sendJson(res, status, { error: { message, type } })
+  sendJson(res, status, channelErrorBody(status, message, type))
 }
 
 function chatModelOf(requestedModel: string): string {
@@ -152,7 +153,7 @@ export async function handleCatpawChat(
             ? error.status
             : 502
     if (streamStarted) {
-      sendSse(res, { error: { message, type: expiredNow ? "login_required" : "upstream_error" } })
+      sendSse(res, channelErrorBody(status, message, expiredNow ? "login_required" : "upstream_error"))
       res.write("data: [DONE]\n\n")
       res.end()
       return

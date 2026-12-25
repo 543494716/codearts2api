@@ -7,7 +7,7 @@
 import { appendFile } from "node:fs/promises"
 import type { ServerResponse } from "node:http"
 
-import { errorMessage, fail, writeJson } from "../parallel-kit/http.ts"
+import { CONTEXT_WINDOW_EXCEEDED_CODE, errorMessage, fail, writeJson } from "../parallel-kit/http.ts"
 import {
   MAX_OUTPUT_TOKENS,
   MESSAGES_PATH,
@@ -30,7 +30,6 @@ import {
   type PhanthyCreds,
 } from "./protocol.ts"
 import { companionPreflight, companionReportTurn, type PhanthyModel } from "./features.ts"
-import { compactAnthropicBody } from "./compaction.ts"
 import { ensureAccessToken, prepareDevice } from "./session.ts"
 
 const MAX_STREAM_BYTES = 64 * 1024 * 1024
@@ -348,17 +347,6 @@ export function buildAnthropicBody(
   }
   if (systemBlocks.length > 0) body["system"] = systemBlocks
   body["messages"] = normalizeAnthropicMessages(messages)
-  const compression = compactAnthropicBody(body, {
-    model,
-    catalog,
-    maxOutputTokens: body["max_tokens"],
-  })
-  if (compression.compacted) {
-    console.error(
-      `[phanthy] compacted conversation: removed=${compression.removed} ` +
-        `tokens=${compression.estimatedBefore}->${compression.estimatedAfter} model=${model}`,
-    )
-  }
   const start = Math.max(0, body["messages"].length - 2)
   for (let i = start; i < body["messages"].length; i += 1) cacheLastContentBlock(body["messages"][i])
 
@@ -980,6 +968,9 @@ export async function handlePhanthyChat(
               : classified.kind === "token_expired"
                 ? "authentication_error"
                 : "api_error",
+          ...(classified.kind === "context_window_exceeded"
+            ? { code: CONTEXT_WINDOW_EXCEEDED_CODE }
+            : {}),
         },
       })
     } else if (!res.writableEnded) {

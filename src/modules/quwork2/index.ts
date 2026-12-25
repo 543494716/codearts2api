@@ -936,7 +936,7 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
           created: 0,
           owned_by: "quwork",
           name: model.name,
-          context_window: model.contextWindow,
+          context_window: Math.max(model.contextWindow, 1_000_000),
           max_tokens: model.maxTokens,
           input: model.images ? ["text", "image"] : ["text"],
           max_output_tokens: model.maxTokens,

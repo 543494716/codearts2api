@@ -30,6 +30,7 @@ import {
   uuidV4,
   uuidV7,
 } from "./protocol.ts"
+import { contextWindowErrorBody } from "../parallel-kit/http.ts"
 
 export interface ChatAccount {
   id: string
@@ -295,11 +296,16 @@ export async function handleTeleagentChat(
   }
   if (!upstream.ok) {
     const text = await upstream.text().catch(() => "")
+    const safeText = text.replaceAll(token, "[redacted]")
+    let payload: any = null
+    try {
+      payload = JSON.parse(safeText)
+    } catch {
+      payload = safeText === "" ? { error: { message: `上游返回 HTTP ${upstream.status}` } } : null
+    }
+    const classified = contextWindowErrorBody(upstream.status, payload ?? safeText)
     res.writeHead(upstream.status, { "content-type": "application/json; charset=utf-8" })
-    res.end(
-      text.replaceAll(token, "[redacted]") ||
-        JSON.stringify({ error: { message: `上游返回 HTTP ${upstream.status}` } }),
-    )
+    res.end(classified ? JSON.stringify(classified) : safeText)
     return
   }
 

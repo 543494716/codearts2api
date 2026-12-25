@@ -1,4 +1,5 @@
 import type { ServerResponse } from "node:http"
+import { channelErrorBody } from "../../../parallel-kit/http.ts"
 import type { StoredAccount, StoredApiKey } from "../store/schema.ts"
 import type { CatalogService } from "../astron/catalog.ts"
 import type { GatewayEngine } from "./engine.ts"
@@ -325,9 +326,9 @@ export class ChatGateway {
     input: ChatInput,
     startedAt: number,
   ): Promise<void> {
-    const out = JSON.stringify({
-      error: { message, type: code === "model_not_allowed" ? "invalid_request_error" : "upstream_error", code },
-    })
+    const out = JSON.stringify(
+      channelErrorBody(status, message, code === "model_not_allowed" ? "invalid_request_error" : "upstream_error"),
+    )
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" })
     res.end(out)
     this.usage.record({

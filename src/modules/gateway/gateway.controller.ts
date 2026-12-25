@@ -4,7 +4,7 @@ import { Readable } from "node:stream"
 
 import { READONLY_V1_PATHS } from "../../core/upstream.ts"
 import { sendAdminJson } from "../../http/security.ts"
-import { compactOpenAiBody } from "../parallel-kit/compaction.ts"
+import { applyDefaultReasoningEffort } from "../parallel-kit/effort.ts"
 import { createUpstreamKeyReader } from "./gateway-key.service.ts"
 import { createGatewayTargetResolver } from "./gateway.service.ts"
 
@@ -59,39 +59,6 @@ export function createGatewayController({
     const key = await readGatewayKey()
     if (!key) return false
     return safeEqual(match[1].trim(), key)
-  }
-
-  /**
-   * 平行渠道统一历史压缩（参考 phanthywork）：
-   * phanthywork 已在自身 buildAnthropicBody 内按 Anthropic 协议压缩（保留 cache_control 与
-   * 工具配对），这里跳过避免二次折叠；其它渠道的入站都是 OpenAI Chat 格式，在此按模型目录的
-   * context_window 压缩，避免长会话超出上下文被上游拒收。
-   */
-  function compactChannelBody(channel: any, body: any): void {
-    if (!channel || channel.compactsHistory === true) return
-    if (!body || typeof body.model !== "string" || !Array.isArray(body.messages)) return
-    const catalog =
-      typeof channel.listModels === "function"
-        ? (() => {
-            try {
-              return channel.listModels()
-            } catch {
-              return []
-            }
-          })()
-        : []
-    const compression = compactOpenAiBody(body, {
-      model: body.model,
-      catalog,
-      maxOutputTokens: body.max_tokens ?? body.max_completion_tokens,
-    })
-    if (compression.compacted) {
-      const name = channel.slug ?? channel.prefix ?? String(body.model).split("/")[0]
-      console.error(
-        `[parallel] compacted conversation: channel=${name} removed=${compression.removed} ` +
-          `tokens=${compression.estimatedBefore}->${compression.estimatedAfter} model=${body.model}`,
-      )
-    }
   }
 
   /** `/v1/models` 统一出口：先过调用方白名单，再发。 */
@@ -155,6 +122,10 @@ export function createGatewayController({
         } catch {
           /* 交给下游按原样处理 */
         }
+        // 所有平行渠道：agent 未指定思考程度时默认 high，已指定则尊重 agent 设置。
+        if (parsed && typeof parsed.model === "string") {
+          applyDefaultReasoningEffort(parsed)
+        }
         if (parsed && typeof parsed.model === "string" && parsed.model.startsWith("astudio2/")) {
           // 这条分支不经过上游网关，key 校验只能在这里做；
           // callerGate 未启用（`inspect` 返回 disabled）时由本地校验兜底。
@@ -162,7 +133,6 @@ export function createGatewayController({
             sendAdminJson(response, 401, INVALID_KEY_BODY)
             return
           }
-          compactChannelBody(astudio2, parsed)
           await astudio2.handleChat({
             res: response,
             body: parsed,
@@ -177,7 +147,6 @@ export function createGatewayController({
             sendAdminJson(response, 401, INVALID_KEY_BODY)
             return
           }
-          compactChannelBody(lingxi, parsed)
           await lingxi.handleChat(response, parsed, parsed.model, request.aborted ? AbortSignal.abort() : undefined)
           return
         }
@@ -187,7 +156,6 @@ export function createGatewayController({
             sendAdminJson(response, 401, INVALID_KEY_BODY)
             return
           }
-          compactChannelBody(kuku, parsed)
           await kuku.handleChat(response, parsed, parsed.model, request.aborted ? AbortSignal.abort() : undefined)
           return
         }
@@ -197,7 +165,6 @@ export function createGatewayController({
             sendAdminJson(response, 401, INVALID_KEY_BODY)
             return
           }
-          compactChannelBody(dumate, parsed)
           await dumate.handleChat(response, parsed, parsed.model, request.aborted ? AbortSignal.abort() : undefined)
           return
         }
@@ -208,7 +175,6 @@ export function createGatewayController({
             sendAdminJson(response, 401, INVALID_KEY_BODY)
             return
           }
-          compactChannelBody(channel, parsed)
           await channel.handleChat(response, parsed, parsed.model, request.aborted ? AbortSignal.abort() : undefined)
           return
         }

@@ -1270,7 +1270,7 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
           created: 0,
           owned_by: region === "global" ? "krowork-global" : "krowork-cn",
           name: model.name,
-          context_window: model.contextWindow,
+          context_window: Math.max(model.contextWindow, 1_000_000),
           max_tokens: model.maxTokens,
           input: model.images ? ["text", "image"] : ["text"],
           max_output_tokens: model.maxTokens,

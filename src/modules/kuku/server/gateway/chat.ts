@@ -274,7 +274,7 @@ export class KukuGateway {
   }
 
   writeError(res: ServerResponse, status: number, message: string, code: string): void {
-    this.writeJson(res, status, errorBody(message, code))
+    this.writeJson(res, status, errorBody(message, code, status))
   }
 
   /** 流已经开写之后出错：用 SSE error 帧收尾，别让客户端等到读超时。 */

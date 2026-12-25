@@ -764,9 +764,11 @@ export async function createPhanthywork(options: { dataDir: string }): Promise<P
           owned_by: PHANTHY_PREFIX,
           name: model.name,
           description: model.description,
-          ...(typeof model.context_window === "number" || typeof model.max_tokens === "number"
-            ? { context_window: model.context_window ?? model.max_tokens }
-            : {}),
+          context_window: Math.max(
+            typeof model.context_window === "number" ? model.context_window : 0,
+            typeof model.max_tokens === "number" ? model.max_tokens : 0,
+            1_000_000,
+          ),
           protocol: model.protocol,
           available: true,
         }))

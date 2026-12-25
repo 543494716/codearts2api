@@ -19,7 +19,7 @@ function numberOrNull(value: unknown): number | null {
   return null
 }
 
-/** 目录未提供上下文窗口时的保守默认值。 */
+/** 目录未提供上下文窗口时的保守默认值（与 phanthywork/compaction.ts 一致）。 */
 const DEFAULT_CONTEXT_WINDOW = 200_000
 /** 输出上限与窗口之间预留的安全余量（token）。 */
 const WINDOW_SAFETY_MARGIN = 4_096
@@ -29,6 +29,10 @@ const KEEP_RATIO = 0.62
 const SUMMARY_MAX_TOKENS = 4_000
 /** 消息条数兜底上限：即使估算偏小，超长对话也要压缩。 */
 const MAX_MESSAGES = 160
+/** 单条消息占可用历史预算的最大比例，防止单条整文件读取撑爆切点搜索。 */
+const SINGLE_MESSAGE_MAX_RATIO = 0.4
+/** 超长单条消息截断标记。 */
+const TRUNCATE_MARK = "…（内容过长已截断）"
 
 export interface OpenAiCompactionOptions {
   /** 上游真实模型 ID（已剥离渠道前缀）。 */
@@ -119,13 +123,12 @@ function isSystemMessage(message: Record<string, any>): boolean {
   return role === "system" || role === "developer"
 }
 
-/** 从模型目录解析上下文窗口，缺失时回退默认值。 */
+/** 从模型目录解析上下文窗口，缺失时回退 phanthywork 的默认窗口 200000。 */
 export function resolveContextWindow(options: OpenAiCompactionOptions): number {
   const direct = numberOrNull(options.contextWindow)
   if (direct !== null && direct > 0) return Math.floor(direct)
   const catalog = options.catalog ?? []
   const raw = options.model
-  let fallback = DEFAULT_CONTEXT_WINDOW
   for (const item of catalog) {
     const id = typeof item?.id === "string" ? item.id : typeof item?.rawId === "string" ? item.rawId : ""
     if (id === "" || !(id === raw || raw.endsWith(`/${id}`) || id.endsWith(`/${raw}`))) continue
@@ -142,13 +145,9 @@ export function resolveContextWindow(options: OpenAiCompactionOptions): number {
       const n = numberOrNull(value)
       if (n !== null && n > 0) return Math.floor(n)
     }
-    for (const value of [item.max_tokens, item.maxTokens, item.limits?.max_tokens]) {
-      const n = numberOrNull(value)
-      if (n !== null && n > 0) fallback = Math.floor(n)
-    }
     break
   }
-  return fallback > 0 ? fallback : DEFAULT_CONTEXT_WINDOW
+  return DEFAULT_CONTEXT_WINDOW
 }
 
 /** 安全切点：消息必须是 user 且不是 tool 结果，在此切开不会留下孤立 tool 消息。 */
@@ -222,6 +221,48 @@ function prependSummary(messages: Record<string, any>[], summary: string): Recor
   return [{ role: "user", content: summary }, ...messages]
 }
 
+/** 将文本按 token 预算截断，保留前缀并附截断标记。 */
+function sliceTextByTokens(text: string, budget: number): string {
+  const total = estimateTextTokens(text)
+  if (total <= budget) return text
+  const markCost = estimateTextTokens(TRUNCATE_MARK)
+  const target = Math.max(1, budget - markCost)
+  const ratio = target / Math.max(1, total)
+  let end = Math.max(1, Math.floor(text.length * ratio))
+  while (end > 1 && estimateTextTokens(text.slice(0, end)) > target) end = Math.floor(end * 0.85)
+  while (end < text.length && estimateTextTokens(text.slice(0, end + 1)) <= target) end += 1
+  return `${text.slice(0, end)}${TRUNCATE_MARK}`
+}
+
+function truncateContent(content: any, budget: number): any {
+  if (typeof content === "string") return sliceTextByTokens(content, budget)
+  if (Array.isArray(content)) {
+    return content.map((part: any) => {
+      if (typeof part === "string") return sliceTextByTokens(part, budget)
+      if (part && typeof part === "object") {
+        for (const key of ["text", "content", "input_text", "output_text"]) {
+          if (typeof part[key] === "string") return { ...part, [key]: sliceTextByTokens(part[key], budget) }
+        }
+      }
+      return part
+    })
+  }
+  return content
+}
+
+/** 单条消息就地限幅：只缩文本，绝不动 tool_calls / tool_call_id 等配对结构。 */
+function truncateOversizedMessage(message: Record<string, any>, limit: number): Record<string, any> {
+  if (estimateChatMessageTokens(message) <= limit) return message
+  const overhead = 4 + estimateTextTokens(messageText({ ...message, content: "" }))
+  const contentBudget = Math.max(256, limit - overhead - estimateTextTokens(TRUNCATE_MARK))
+  const next: Record<string, any> = { ...message }
+  if (next.content !== undefined) next.content = truncateContent(next.content, contentBudget)
+  if (typeof next.reasoning_content === "string") {
+    next.reasoning_content = sliceTextByTokens(next.reasoning_content, Math.floor(contentBudget * 0.25))
+  }
+  return next
+}
+
 /**
  * 就地压缩 OpenAI Chat 请求体的 messages；未达阈值时原样返回。
  * 只改 messages，绝不动 tools / tool_choice / functions 等字段。
@@ -242,29 +283,47 @@ export function compactOpenAiBody(body: Record<string, any>, options: OpenAiComp
     return { messages, compacted: false, removed: 0, estimatedBefore: before, estimatedAfter: before }
   }
 
+  // 单条整文件读取等超大消息先就地限幅，避免撑爆从后往前的切点搜索。
+  const singleLimit = Math.max(2_048, Math.floor(available * SINGLE_MESSAGE_MAX_RATIO))
+  const bounded = conv.map((message) => truncateOversizedMessage(message, singleLimit))
+
   let start = -1
   let acc = 0
-  for (let i = conv.length - 1; i >= 1; i -= 1) {
-    acc += estimateChatMessageTokens(conv[i])
+  for (let i = bounded.length - 1; i >= 1; i -= 1) {
+    acc += estimateChatMessageTokens(bounded[i])
     if (acc > keepBudget) break
-    if (isSafeCut(conv, i)) start = i
+    if (isSafeCut(bounded, i)) start = i
   }
-  if (start < 1) {
-    return { messages, compacted: false, removed: 0, estimatedBefore: before, estimatedAfter: before }
-  }
+  if (start < 1) start = 1
 
-  let preserved = conv.slice(start)
-  while (!pairingsIntact(preserved)) {
-    const next = preserved.findIndex((message, index) => index > 0 && isSafeCut(preserved, index))
-    if (next < 0) {
-      return { messages, compacted: false, removed: 0, estimatedBefore: before, estimatedAfter: before }
+  const build = (from: number) => {
+    const kept = bounded.slice(from)
+    const summary = buildSummary(bounded.slice(0, from), summaryBudget)
+    return [...system, ...prependSummary(kept, summary)]
+  }
+  const advanceToSafeCut = (from: number, list: Record<string, any>[]): number => {
+    let cursor = from
+    let guard = 0
+    while (cursor < list.length - 1 && !pairingsIntact(list.slice(cursor)) && guard++ < list.length) {
+      const next = list.slice(cursor).findIndex((message, index) => index > 0 && isSafeCut(list.slice(cursor), index))
+      if (next < 0) break
+      cursor += next
     }
-    start += next
-    preserved = preserved.slice(next)
+    return cursor
+  }
+  start = advanceToSafeCut(start, bounded)
+  let merged = build(start)
+
+  // 兜底：确保压缩结果落在窗口内（system 过大时至少不无限循环）。
+  let guard = 0
+  while (totalTokens(merged) > available && start < bounded.length - 1 && guard++ < bounded.length) {
+    const tail = bounded.slice(start)
+    const next = tail.findIndex((message, index) => index > 0 && isSafeCut(tail, index))
+    if (next < 0) break
+    start = advanceToSafeCut(start + next, bounded)
+    merged = build(start)
   }
 
-  const summary = buildSummary(conv.slice(0, start), summaryBudget)
-  const merged = [...system, ...prependSummary(preserved, summary)]
   body.messages = merged
   return {
     messages: merged,

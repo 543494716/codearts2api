@@ -8,7 +8,13 @@
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign as edSign } from "node:crypto"
 import { gunzipSync } from "node:zlib"
 
-import { errorMessage, fail } from "../parallel-kit/http.ts"
+import {
+  CONTEXT_WINDOW_EXCEEDED_CODE,
+  errorDetailText,
+  errorMessage,
+  fail,
+  isContextWindowExceededError,
+} from "../parallel-kit/http.ts"
 
 export const PHANTHY_PREFIX = "phanthy"
 export const PHANTHY_DISPLAY_NAME = "PhanthyWork"
@@ -697,6 +703,9 @@ export function classifyError(status: number, body: any): { kind: string; status
   if (quota) return { kind: "quota_limited", status: 429, message: errorText(body) }
   if (status === 401 || text.includes("invalid_token") || text.includes("unauthorized")) {
     return { kind: "token_expired", status: 401, message: errorText(body) }
+  }
+  if (status === 400 && isContextWindowExceededError(errorDetailText(body))) {
+    return { kind: "context_window_exceeded", status: 400, message: errorText(body) }
   }
   const mapped = [400, 403, 404, 413, 422, 503].includes(status) ? status : 502
   return { kind: "fatal", status: mapped, message: errorText(body) }

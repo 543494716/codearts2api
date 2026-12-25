@@ -157,23 +157,38 @@ export function usageOf(payload: Record<string, unknown>): Record<string, unknow
   return { prompt_tokens: prompt, completion_tokens: completion, total_tokens: total }
 }
 
+/** 从 OpenAI 请求体提取思考档位，兼容 `reasoning_effort` 与 `reasoning.effort`。 */
+export function reasoningEffortOf(body: unknown): string | undefined {
+  if (typeof body !== "object" || body === null) return undefined
+  const node = body as Record<string, unknown>
+  const direct = node["reasoning_effort"]
+  if (typeof direct === "string" && direct !== "") return direct
+  const reasoning = node["reasoning"]
+  if (typeof reasoning === "object" && reasoning !== null) {
+    const effort = (reasoning as Record<string, unknown>)["effort"]
+    if (typeof effort === "string" && effort !== "") return effort
+  }
+  return undefined
+}
+
 /**
  * 把请求体改写成灵犀接口的形态。
  *
  * - `model` 必须是裸模型名（带 `lingxi/` 前缀上游不认）；
  * - `stream` 强制 true：灵犀只有 SSE，非流式由本模块自行聚合；
- * - 顶层 `max_tokens` / `reasoning_effort` 上游不认，要挪进 `base_llm_arguments` /
- *   `llm_arguments`，留在顶层会被静默忽略（表现为「思考档位调了没反应」）。
+ * - `max_tokens` 要挪进 `base_llm_arguments`（灵犀把最大输出放这里）；
+ * - 思考档位按参考实现做法**双写**：保留顶层 `reasoning_effort`，同时镜像到
+ *   `llm_arguments.reasoning_effort`。此前我们只写 `llm_arguments` 并删掉顶层，
+ *   上游实际不认，表现为「档位调了没反应、一直低思考」。
  */
 export function rewriteBody(body: unknown, model: string): Record<string, unknown> {
   const out: Record<string, unknown> = {
     ...(typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {}),
   }
   const maxTokens = out["max_completion_tokens"] ?? out["max_tokens"]
-  const effort = out["reasoning_effort"]
+  const effort = reasoningEffortOf(body)
   delete out["max_completion_tokens"]
   delete out["max_tokens"]
-  delete out["reasoning_effort"]
   out["model"] = model
   out["stream"] = true
 
@@ -184,7 +199,10 @@ export function rewriteBody(body: unknown, model: string): Record<string, unknow
   }
   if (Object.keys(base).length > 0) out["base_llm_arguments"] = base
 
-  if (typeof effort === "string" && effort !== "") out["llm_arguments"] = { reasoning_effort: effort }
+  if (effort !== undefined) {
+    out["reasoning_effort"] = effort
+    out["llm_arguments"] = { reasoning_effort: effort }
+  }
   return out
 }
 

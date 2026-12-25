@@ -228,7 +228,7 @@ export interface AtomCodeModel {
   baseUrl: string
 }
 
-export const DEFAULT_CONTEXT = 64000
+export const DEFAULT_CONTEXT = 1_000_000
 export const DEFAULT_OUTPUT = 32768
 /** 单账号目录缓存的信任时长。 */
 export const MODELS_TTL_MS = 10 * 60_000

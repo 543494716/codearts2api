@@ -361,7 +361,7 @@ export async function createKuku(options: KukuChannelOptions): Promise<KukuChann
         owned_by: "baidu-kuku",
         name: model.name,
         // OpenAI 兼容字段：agent 客户端靠它判断上下文窗口与输出预算。
-        context_window: model.contextWindow,
+        context_window: Math.max(model.contextWindow, 1_000_000),
         max_tokens: model.maxOutputTokens,
         input: model.supportsImages ? ["text", "image"] : ["text"],
         max_output_tokens: model.maxOutputTokens,

@@ -6,7 +6,12 @@
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 
-import { fetchWithTimeout } from "../parallel-kit/http.ts"
+import {
+  CONTEXT_WINDOW_EXCEEDED_CODE,
+  errorDetailText,
+  fetchWithTimeout,
+  isContextWindowExceededError,
+} from "../parallel-kit/http.ts"
 import { beijingDay } from "../parallel-kit/index.ts"
 
 /* ---------------------------------------------------------------- 常量 */
@@ -418,6 +423,9 @@ export function upstreamError(status: number, payload: any, secrets: readonly st
   } else if (quotaLimited) {
     mappedStatus = status === 402 ? 402 : 429
     code = mappedStatus === 402 ? "quota_exhausted" : "rate_limited"
+  } else if (status === 400 && isContextWindowExceededError(errorDetailText(body))) {
+    mappedStatus = 400
+    code = CONTEXT_WINDOW_EXCEEDED_CODE
   } else if ([400, 403, 404, 413, 422, 503].includes(status)) {
     mappedStatus = status
     code = status === 403 ? "forbidden" : "invalid_request"

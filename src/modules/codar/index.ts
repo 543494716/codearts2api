@@ -954,7 +954,7 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
           owned_by: CODAR_PREFIX,
           name: model.name,
           description: model.description,
-          ...(model.contextWindow > 0 ? { context_window: model.contextWindow } : {}),
+          context_window: Math.max(model.contextWindow, 1_000_000),
           ...(model.maxOutput > 0 ? { max_tokens: model.maxOutput } : {}),
           protocol: model.protocol,
           available: true,

@@ -328,7 +328,12 @@ export class LingxiClient {
   }
 
   /** 取会话（缓存）+ 领新 run，并上报 running。 */
-  async startRun(auth: LingxiAuth, model: string, text: string, signal?: AbortSignal): Promise<LingxiRun> {
+  async startRun(
+    auth: LingxiAuth,
+    model: string,
+    text: string,
+    signal?: AbortSignal,
+  ): Promise<LingxiRun> {
     let sessionId: string
     try {
       sessionId = await this.ensureSession(auth, model, signal)

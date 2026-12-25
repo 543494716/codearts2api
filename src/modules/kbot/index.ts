@@ -1646,7 +1646,7 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
           created: 0,
           owned_by: "quark-kbot",
           name: model.name,
-          context_window: model.contextWindow,
+          context_window: Math.max(model.contextWindow, 1_000_000),
           max_tokens: 0,
           input: ["text"],
           available: model.available,
