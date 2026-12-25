@@ -25,6 +25,7 @@ import {
   testProxyConnection,
   type ProxyConfig,
 } from "../parallel-kit/proxy.ts"
+import { createDailyModelCheck } from "../parallel-kit/model-check.ts"
 import { ChannelStore, type StoredAccount } from "../parallel-kit/store.ts"
 import { openAuthBrowser, randomId, randomToken, type AuthBrowserHandle } from "../parallel-kit/index.ts"
 import type { ParallelChannel, ParallelService } from "../parallel-kit/types.ts"
@@ -32,7 +33,10 @@ import { fetchViaProxy, type ParsedProxyUrl } from "../raccoon-proxy/proxy-trans
 
 type Region = "cn" | "global"
 
-const REGIONS: Record<Region, { label: string; authOrigin: string; realm: string; llmBase: string; commerceBase: string }> = {
+const REGIONS: Record<
+  Region,
+  { label: string; authOrigin: string; realm: string; llmBase: string; commerceBase: string }
+> = {
   cn: {
     label: "KroWork 国内版",
     authOrigin: "https://auth.krowork.com",
@@ -88,7 +92,12 @@ function normalizeModels(payload: any, region: Region): KroModel[] {
   const table: Record<string, any> = data.models && typeof data.models === "object" ? data.models : {}
   const slots: Record<string, any> = data.slots?.[region] ?? {}
   const allowed = new Set(Object.values(slots).map((slot: any) => String(slot?.model_id ?? slot?.modelId ?? "")))
-  const names = new Map(Object.values(slots).map((slot: any) => [String(slot?.model_id ?? ""), String(slot?.display_name ?? slot?.model_name ?? "")]))
+  const names = new Map(
+    Object.values(slots).map((slot: any) => [
+      String(slot?.model_id ?? ""),
+      String(slot?.display_name ?? slot?.model_name ?? ""),
+    ]),
+  )
   const out: KroModel[] = []
   for (const [id, spec] of Object.entries(table)) {
     if (!id || spec === null || typeof spec !== "object" || spec.enabled === false) continue
@@ -107,7 +116,9 @@ function normalizeModels(payload: any, region: Region): KroModel[] {
       name: names.get(id) || String(spec.display_name || spec.model_name || id),
       protocol,
       proxyPath,
-      contextWindow: asNumber(limits.context_window_tokens ?? spec.context_window ?? spec.context_length ?? spec.window?.context_length),
+      contextWindow: asNumber(
+        limits.context_window_tokens ?? spec.context_window ?? spec.context_length ?? spec.window?.context_length,
+      ),
       maxTokens: asNumber(limits.max_output_tokens ?? spec.max_tokens),
       reasoning: gateway.capabilities?.reasoning === true || spec.capabilities?.reasoning === true ? true : null,
       images: Array.isArray(gateway.modalities?.input) && gateway.modalities.input.includes("image") ? true : null,
@@ -184,12 +195,9 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
       const proxy = activeProxy()
       if (proxy) {
         try {
-          return await fetchViaProxy(
-            url,
-            { ...init, signal, redirect: init.redirect ?? "error" },
-            proxy,
-            { connectTimeoutMs: timeoutMs },
-          )
+          return await fetchViaProxy(url, { ...init, signal, redirect: init.redirect ?? "error" }, proxy, {
+            connectTimeoutMs: timeoutMs,
+          })
         } catch (error) {
           if ((error as { name?: string } | null)?.name === "AbortError") throw error
           throw fail(`KroWork 代理请求失败（${describeProxy(proxyConfig())}）：${errorMessage(error)}`, 502)
@@ -275,7 +283,11 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
   }
 
   async function discover(creds: KroCreds): Promise<KroModel[]> {
-    const response = await request(modelMapUrl(), { headers: authHeaders(creds, { Accept: "application/json" }) }, 15000)
+    const response = await request(
+      modelMapUrl(),
+      { headers: authHeaders(creds, { Accept: "application/json" }) },
+      15000,
+    )
     const payload = await readBody(response)
     if (!response.ok) throw fail(`KroWork 模型目录失败（HTTP ${response.status}）`, response.status === 401 ? 401 : 502)
     const models = normalizeModels(payload, region)
@@ -285,7 +297,11 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
   }
 
   async function fetchBalance(creds: KroCreds): Promise<{ remaining: number; unit: string; updatedAt: number }> {
-    const response = await request(`${cfg.commerceBase}/krow/commerce/credit/balance`, { headers: authHeaders(creds, { Accept: "application/json" }) }, 15000)
+    const response = await request(
+      `${cfg.commerceBase}/krow/commerce/credit/balance`,
+      { headers: authHeaders(creds, { Accept: "application/json" }) },
+      15000,
+    )
     const payload = await readBody(response)
     if (!response.ok) throw fail(`KroWork 余额查询失败（HTTP ${response.status}）`, response.status === 401 ? 401 : 502)
     const data = payload?.data ?? payload ?? {}
@@ -343,7 +359,12 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
       (item) => item.id === id || (item.meta?.userId !== undefined && item.meta.userId === grant.userId),
     )
     if (index === -1) store.state.accounts.push(account)
-    else store.state.accounts[index] = { ...account, id: store.state.accounts[index].id, createdAt: store.state.accounts[index].createdAt }
+    else
+      store.state.accounts[index] = {
+        ...account,
+        id: store.state.accounts[index].id,
+        createdAt: store.state.accounts[index].createdAt,
+      }
     // 重新登录/导入后清除旧的续期退避与节流状态，让保活按新令牌重新计算。
     const savedId = index === -1 ? id : store.state.accounts[index].id
     renewBlockedUntil.delete(savedId)
@@ -534,7 +555,8 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
       20000,
     )
     const payload = await readBody(response)
-    if (!response.ok) throw fail(`KroWork 授权换取失败：${payload?.error_description ?? payload?.error ?? response.status}`, 401)
+    if (!response.ok)
+      throw fail(`KroWork 授权换取失败：${payload?.error_description ?? payload?.error ?? response.status}`, 401)
     if (!payload || typeof payload !== "object") throw fail("KroWork 未返回授权结果", 502)
     if (typeof payload.access_token !== "string" || payload.access_token === "") {
       throw fail("KroWork 未返回 access_token", 502)
@@ -705,26 +727,70 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
     })
     if (model.protocol === "chat") {
       const url = `${cfg.llmBase}${model.proxyPath}/chat/completions`
-      return request(url, { method: "POST", headers, body: JSON.stringify({ ...body, model: model.rawId }), ...(signal ? { signal } : {}) }, 120_000)
+      return request(
+        url,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ ...body, model: model.rawId }),
+          ...(signal ? { signal } : {}),
+        },
+        120_000,
+      )
     }
     if (model.protocol === "responses") {
       const input = translateToResponses(body)
       const url = `${cfg.llmBase}/openai/v1/responses`
-      return request(url, { method: "POST", headers: { ...headers, Accept: "application/json" }, body: JSON.stringify({ model: model.rawId, ...input, stream: false }), ...(signal ? { signal } : {}) }, 120_000)
+      return request(
+        url,
+        {
+          method: "POST",
+          headers: { ...headers, Accept: "application/json" },
+          body: JSON.stringify({ model: model.rawId, ...input, stream: false }),
+          ...(signal ? { signal } : {}),
+        },
+        120_000,
+      )
     }
     const url = `${cfg.llmBase}/anthropic/v1/messages`
     const messages = Array.isArray(body.messages) ? body.messages : []
-    const system = messages.filter((m: any) => m.role === "system" || m.role === "developer").map((m: any) => contentText(m.content)).join("\n\n")
-    const rest = messages.filter((m: any) => m.role !== "system" && m.role !== "developer").map((m: any) => ({ role: m.role, content: contentText(m.content) }))
-    const payload = { model: model.rawId, max_tokens: Math.min(32_000, Number(body.max_tokens ?? body.max_completion_tokens ?? 4096) || 4096), ...(system ? { system } : {}), messages: rest, stream: false }
-    return request(url, { method: "POST", headers: { ...headers, "anthropic-version": "2023-06-01", Accept: "application/json" }, body: JSON.stringify(payload), ...(signal ? { signal } : {}) }, 120_000)
+    const system = messages
+      .filter((m: any) => m.role === "system" || m.role === "developer")
+      .map((m: any) => contentText(m.content))
+      .join("\n\n")
+    const rest = messages
+      .filter((m: any) => m.role !== "system" && m.role !== "developer")
+      .map((m: any) => ({ role: m.role, content: contentText(m.content) }))
+    const payload = {
+      model: model.rawId,
+      max_tokens: Math.min(32_000, Number(body.max_tokens ?? body.max_completion_tokens ?? 4096) || 4096),
+      ...(system ? { system } : {}),
+      messages: rest,
+      stream: false,
+    }
+    return request(
+      url,
+      {
+        method: "POST",
+        headers: { ...headers, "anthropic-version": "2023-06-01", Accept: "application/json" },
+        body: JSON.stringify(payload),
+        ...(signal ? { signal } : {}),
+      },
+      120_000,
+    )
   }
 
   function contentText(content: unknown): string {
     if (typeof content === "string") return content
     if (!Array.isArray(content)) return ""
     return content
-      .map((part: any) => (typeof part === "string" ? part : part?.type === "text" || typeof part?.text === "string" ? String(part.text ?? "") : ""))
+      .map((part: any) =>
+        typeof part === "string"
+          ? part
+          : part?.type === "text" || typeof part?.text === "string"
+            ? String(part.text ?? "")
+            : "",
+      )
       .join("")
   }
 
@@ -789,7 +855,30 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
     return enabled[start]
   }
 
+  /**
+   * 每日模型名校验：每天首次对话时刷新一次上游模型目录；模型名对不上目录直接回 400。
+   */
+  const modelCheck = createDailyModelCheck({
+    bare: (requested) =>
+      requested.startsWith(`${options.prefix}/`) ? requested.slice(options.prefix.length + 1) : requested,
+    names: () => getCatalog().map((model) => model.rawId),
+    refresh: async () => {
+      const account = pickAccount()
+      await callWithRenew(account, (creds) => discover(creds))
+    },
+    lastCheckDay: () =>
+      typeof store.state.extra["lastModelCheckDay"] === "string" ? store.state.extra["lastModelCheckDay"] : undefined,
+    setCheckDay: (day) => {
+      store.state.extra["lastModelCheckDay"] = day
+      store.touch()
+    },
+  })
+
   async function handleChat(res: ServerResponse, body: any, model: string, signal?: AbortSignal): Promise<void> {
+    if (await modelCheck.rejectMismatch(res, model)) {
+      console.warn(`[krowork] 模型名与上游目录不一致：${model}（可用 ${modelCheck.names().length} 个）`)
+      return
+    }
     const raw = model.slice(options.prefix.length + 1)
     let entry = getCatalog().find((item) => item.rawId === raw)
     if (!entry) {
@@ -825,7 +914,12 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
         writeJson(res, 502, { error: { message: "上游未返回有效文本" } })
         return
       }
-      sendOpenAiText(res, { id: `chatcmpl-${randomUUID().replaceAll("-", "").slice(0, 24)}`, model, content, stream: body.stream === true })
+      sendOpenAiText(res, {
+        id: `chatcmpl-${randomUUID().replaceAll("-", "").slice(0, 24)}`,
+        model,
+        content,
+        stream: body.stream === true,
+      })
     } catch (error) {
       if (!res.headersSent) writeJson(res, (error as any)?.status ?? 502, { error: { message: errorMessage(error) } })
       else res.end()
@@ -853,7 +947,11 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
     if (!account) throw fail("账号不存在", 404)
     if (region !== "cn") throw fail("KroWork 国际版不支持签到", 400)
     const mode = automatic ? "auto" : "manual"
-    const logCheckin = (state: "done" | "skipped" | "blocked" | "unknown" | "error", message: string, points: number | null = null) =>
+    const logCheckin = (
+      state: "done" | "skipped" | "blocked" | "unknown" | "error",
+      message: string,
+      points: number | null = null,
+    ) =>
       appendParallelCheckin({
         channel: "kroworkcn",
         channelName: cfg.label,
@@ -865,10 +963,15 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
         points,
       })
     // 签到接口同样走 callWithRenew：令牌过期（过夜）时先续期再重试，避免第二天签到直接 401 失败。
-    const checkinHeaders = (creds: KroCreds) => authHeaders(creds, { Accept: "application/json", "X-User-Timezone": "Asia/Shanghai" })
+    const checkinHeaders = (creds: KroCreds) =>
+      authHeaders(creds, { Accept: "application/json", "X-User-Timezone": "Asia/Shanghai" })
     const checkinRequest = (path: string, init: { method?: string } = {}) =>
       callWithRenew(account, async (creds) => {
-        const response = await request(`${cfg.commerceBase}/krow/commerce/checkin/${path}`, { ...init, headers: checkinHeaders(creds) }, 15000)
+        const response = await request(
+          `${cfg.commerceBase}/krow/commerce/checkin/${path}`,
+          { ...init, headers: checkinHeaders(creds) },
+          15000,
+        )
         if (response.status === 401 || response.status === 403) {
           await response.body?.cancel().catch(() => undefined)
           throw fail(`KroWork 签到请求返回 HTTP ${response.status}`, response.status)
@@ -911,14 +1014,18 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
     }
     const claimPayload = await readBody(claimResponse)
     const claimData = claimPayload?.data ?? claimPayload
-    const state = claimResponse.ok && (claimData?.credits != null || claimData?.claimedToday === true) ? "done" : "error"
+    const state =
+      claimResponse.ok && (claimData?.credits != null || claimData?.claimedToday === true) ? "done" : "error"
     const message =
       state === "done"
         ? claimData?.credits != null
           ? `已领取 ${Number(claimData.credits)} 积分`
           : "领取成功"
         : String(claimPayload?.message ?? "签到失败，请稍后重试")
-    const points = state === "done" && claimData?.credits != null && Number.isFinite(Number(claimData.credits)) ? Number(claimData.credits) : null
+    const points =
+      state === "done" && claimData?.credits != null && Number.isFinite(Number(claimData.credits))
+        ? Number(claimData.credits)
+        : null
     account.status = { ...account.status, checkin: { day, state, message } }
     store.touch()
     logCheckin(state === "done" ? "done" : "error", message, points)
@@ -943,7 +1050,17 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
     const accounts = store.state.accounts.flatMap((account) => {
       const creds = openJson<KroCreds>(account.credsEnc, aad(account.id), key)
       if (!creds) return []
-      return [{ name: account.name, enabled: account.enabled, region, userId: creds.userId, deviceId: creds.deviceId, key: creds.key, refresh: creds.refresh ?? "" }]
+      return [
+        {
+          name: account.name,
+          enabled: account.enabled,
+          region,
+          userId: creds.userId,
+          deviceId: creds.deviceId,
+          key: creds.key,
+          refresh: creds.refresh ?? "",
+        },
+      ]
     })
     return { format: "krowork/accounts", version: 1, exported_at: new Date().toISOString(), region, accounts }
   }
@@ -953,7 +1070,10 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
     const root = raw as Record<string, any>
     const bundle = (root[region] && typeof root[region] === "object" ? root[region] : root) as Record<string, any>
     const entries = Array.isArray(bundle.accounts) ? bundle.accounts : []
-    const valid = entries.filter((entry: any) => entry && typeof entry === "object" && typeof (entry.key ?? entry.idToken ?? entry.token) === "string")
+    const valid = entries.filter(
+      (entry: any) =>
+        entry && typeof entry === "object" && typeof (entry.key ?? entry.idToken ?? entry.token) === "string",
+    )
     if (valid.length === 0) throw fail("备份里没有可导入的 KroWork 账号", 400)
     let removed = 0
     if (mode === "replace") {
@@ -985,7 +1105,16 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
         id,
         name: String(entry.name ?? `KroWork ${userId.slice(0, 8)}`),
         enabled: entry.enabled !== false,
-        credsEnc: seal(JSON.stringify({ key: token, refresh: entry.refresh || undefined, userId, deviceId: String(entry.deviceId ?? randomUUID()) }), aad(id), key),
+        credsEnc: seal(
+          JSON.stringify({
+            key: token,
+            refresh: entry.refresh || undefined,
+            userId,
+            deviceId: String(entry.deviceId ?? randomUUID()),
+          }),
+          aad(id),
+          key,
+        ),
         meta: { userId, deviceId: String(entry.deviceId ?? "") },
         status: {},
         createdAt: Date.now(),
@@ -993,7 +1122,10 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
       })
       imported += 1
     }
-    if (store.state.extra.selectedId && !store.state.accounts.some((account) => account.id === store.state.extra.selectedId)) {
+    if (
+      store.state.extra.selectedId &&
+      !store.state.accounts.some((account) => account.id === store.state.extra.selectedId)
+    ) {
       store.state.extra.selectedId = ""
     }
     store.touch()
@@ -1018,7 +1150,8 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
     settings: () => store.state.settings,
     async saveSettings(patch) {
       if (typeof patch.rotate === "boolean") store.state.settings.rotate = patch.rotate
-      if (region === "cn" && typeof patch.autoCheckin === "boolean") store.state.settings.autoCheckin = patch.autoCheckin
+      if (region === "cn" && typeof patch.autoCheckin === "boolean")
+        store.state.settings.autoCheckin = patch.autoCheckin
       if (region === "cn" && typeof patch.checkinHour === "number" && Number.isFinite(patch.checkinHour)) {
         store.state.settings.checkinHour = Math.min(23, Math.max(0, Math.floor(patch.checkinHour)))
       }
@@ -1056,7 +1189,10 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
       const account = await saveGrant(
         {
           key: token,
-          refresh: typeof body.refreshToken === "string" ? body.refreshToken : openJson<KroCreds>(existing?.credsEnc, aad(existing?.id ?? ""), key)?.refresh,
+          refresh:
+            typeof body.refreshToken === "string"
+              ? body.refreshToken
+              : openJson<KroCreds>(existing?.credsEnc, aad(existing?.id ?? ""), key)?.refresh,
           userId: String(claims.sub),
           deviceId: typeof body.deviceId === "string" && body.deviceId ? body.deviceId : randomUUID(),
         },
@@ -1099,7 +1235,12 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
       const started = Date.now()
       const text = await callModelText(account, model, "Reply OK only.")
       if (!text) throw fail("上游未返回有效文本", 502)
-      return { ok: true, model: `${options.prefix}/${model.rawId}`, latencyMs: Date.now() - started, reply: text.slice(0, 80) }
+      return {
+        ok: true,
+        model: `${options.prefix}/${model.rawId}`,
+        latencyMs: Date.now() - started,
+        reply: text.slice(0, 80),
+      }
     },
     ...(region === "cn" ? { checkinAccount, checkinAll } : {}),
     async modelsPayload() {
@@ -1152,9 +1293,10 @@ export async function createKrowork(options: KroworkOptions): Promise<ParallelCh
         const creds = openJson<KroCreds>(account.credsEnc, aad(account.id), key)
         if (!creds?.refresh) continue
         const expiresAt = tokenExpiresAt(creds.key)
-        const due = expiresAt > 0
-          ? expiresAt <= Date.now() + TOKEN_RENEW_LEAD_MS
-          : Date.now() - (lastRenewedAt.get(account.id) ?? 0) >= 20 * 60_000
+        const due =
+          expiresAt > 0
+            ? expiresAt <= Date.now() + TOKEN_RENEW_LEAD_MS
+            : Date.now() - (lastRenewedAt.get(account.id) ?? 0) >= 20 * 60_000
         if (!due) continue
         if ((renewBlockedUntil.get(account.id) ?? 0) > Date.now()) continue
         await renewGrant(account).catch(() => undefined)

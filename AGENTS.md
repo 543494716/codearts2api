@@ -179,6 +179,12 @@ pnpm run format:check                          # = vp fmt --check .
 | `CODEARTS2API_CREDITS_CACHE_TTL_MS` | `600000`    | 积分查询缓存 TTL（毫秒，默认 10 分钟）                                            |
 | `CODEARTS2API_AUTO_DISABLE_502_ENABLED` | `1`      | 是否在连续 HTTP 502 后自动停用账号（`0/false/off/no` 关闭）                       |
 | `CODEARTS2API_AUTO_DISABLE_502_THRESHOLD` | `1`    | 连续 502 次数阈值（1–10）                                                         |
+| `TELEAGENT_AGENT2API_BASE_URL` | `http://127.0.0.1:3065` | TeleAgent 渠道连接的本机 Agent2API 地址（只连接已有实例，不启动新实例） |
+| `TELEAGENT_AGENT2API_API_KEY` | 留空 | TeleAgent 渠道访问 Agent2API 的 OpenAI 兼容 API Key 默认值 |
+| `TELEAGENT_DATA_DIR` | `<home>/teleagent` | TeleAgent 独立入口的数据目录（`state.json`、`client-key`） |
+| `TELEAGENT_HOST` / `TELEAGENT_PORT` | `127.0.0.1` / `8090` | TeleAgent 独立入口监听地址与端口（`pnpm run start:teleagent`） |
+| `TELEAGENT_API_KEY` | 自动生成至 `<dataDir>/client-key` | TeleAgent 独立入口 `/v1/*` 的客户端 Bearer Key |
+| `TELEAGENT_ADMIN_KEY` | 留空（仅回环可访问管理接口） | TeleAgent 独立入口 `/admin/api/teleagent/*` 的管理 Bearer Key |
 | `LOG_LEVEL`                  | `info`            | `silent` / `error` / `info` / `debug`                                             |
 
 ### 状态目录

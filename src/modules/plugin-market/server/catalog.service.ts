@@ -17,14 +17,7 @@
  * 过期（TTL 到）只意味着「下次访问要重拉」，不代表要丢弃已有数据。
  */
 import { readJson, writeJsonAtomic } from "../../../core/fs-store.ts"
-import type {
-  CatalogItem,
-  CatalogView,
-  IndexFile,
-  InstalledPlugin,
-  MarketSource,
-  SourceView,
-} from "../shared/types.ts"
+import type { CatalogItem, CatalogView, IndexFile, InstalledPlugin, MarketSource, SourceView } from "../shared/types.ts"
 import { buildCatalog, fetchIndex, type SourceIndex } from "./index-source.service.ts"
 import { parseEffectiveProxy, resolveProxyView } from "./proxy.service.ts"
 import type { PluginMarketStore } from "./state.store.ts"

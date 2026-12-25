@@ -122,7 +122,7 @@ test("PROXY_GATEWAY 开启时 /v1/* 经本服务透明转发", async (t) => {
 
   // ③ 反代应完整保留直连网关的模型；额外的只能是本地平行渠道合并进来的模型。
   //
-  // 本地平行渠道（astudio2 / lingxi / kuku / dumate / KroWorkcn / KroWork / KBot / QuWork2）
+  // 本地平行渠道（astudio2 / lingxi / kuku / dumate / KroWorkcn / KroWork / KBot / QuWork2 / teleagent / catpaw / scnet）
   // 由本服务进程内处理，**不经过**上游网关，所以直连 8326 永远看不到它们；反代
   // `/v1/models` 会把它们的目录并进同一份列表。两边比对时须先剥掉这些本地前缀，
   // 剩下的「上游部分」必须与直连完全一致（少一个都算反代丢了模型）。
@@ -138,7 +138,21 @@ test("PROXY_GATEWAY 开启时 /v1/* 经本服务透明转发", async (t) => {
   //
   // 故逐轮并发读两侧，直到上游部分相等；始终不等则由断言报出真实差异。
   // ⚠️ 有意**不**放松成子集断言：子集会让「反代真的丢模型」也变绿。
-  const LOCAL_PREFIXES = ["astudio2/", "lingxi/", "kuku/", "dumate/", "KroWorkcn/", "KroWork/", "KBot/", "QuWork2/"]
+  const LOCAL_PREFIXES = [
+    "astudio2/",
+    "lingxi/",
+    "kuku/",
+    "dumate/",
+    "KroWorkcn/",
+    "KroWork/",
+    "KBot/",
+    "QuWork2/",
+    "teleagent/",
+    "catpaw/",
+    "scnet/",
+    "phanthy/",
+    "inkstone/",
+    ]
   const isLocalModel = (id) => LOCAL_PREFIXES.some((prefix) => id.startsWith(prefix))
   const upstreamPart = (ids) => ids.filter((id) => !isLocalModel(id)).sort()
   const directOrigin = `http://${status.value.address.host}:${status.value.address.port}`

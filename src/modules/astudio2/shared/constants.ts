@@ -9,7 +9,9 @@ export const DEFAULT_HOST = "127.0.0.1"
 export const UPSTREAM_BASE = "https://maas-api.cn-huabei-1.xf-yun.com/v1"
 export const MODELS_BASE = "https://astronstudio-api-volces-prod.xf-yun.com/api/v1/model-manager"
 export const WORKSPACE_BASE = "https://agent.xfyun.cn/xingchen-studio"
-export const DEFAULT_STUDIO_VERSION = "3.4.4"
+// 与上游 dsh-unified-router（2026-12-24 审计）保持一致：网关按 clientVersion/studioVersion
+// 决定下发哪些权益与模型（3.4.4 时每日积分可能不下发）。
+export const DEFAULT_STUDIO_VERSION = "3.7.1"
 export const DEFAULT_CLIENT_TYPE = "22"
 
 export const PANEL_COOKIE = "astudio_panel"

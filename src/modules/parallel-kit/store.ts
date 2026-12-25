@@ -23,7 +23,9 @@ export interface ChannelState {
   extra: Record<string, any>
 }
 
-export function emptyState(initial: { settings?: Record<string, any>; extra?: Record<string, any> } = {}): ChannelState {
+export function emptyState(
+  initial: { settings?: Record<string, any>; extra?: Record<string, any> } = {},
+): ChannelState {
   return {
     version: 1,
     settings: { ...(initial.settings ?? {}) },

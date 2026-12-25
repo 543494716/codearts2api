@@ -12,9 +12,28 @@ import type { ServerResponse } from "node:http"
 import { createChannelRouter } from "../parallel-kit/channel-router.ts"
 import { appendParallelCheckin } from "../parallel-kit/checkin-log.ts"
 import { loadOrCreateSecretKey, openJson, seal } from "../parallel-kit/crypto.ts"
-import { fail, errorMessage, fetchWithTimeout, readBody, relayOpenAiResponse, sendOpenAiText, writeJson } from "../parallel-kit/http.ts"
+import {
+  fail,
+  errorMessage,
+  fetchWithTimeout,
+  readBody,
+  relayOpenAiResponse,
+  sendOpenAiText,
+  writeJson,
+} from "../parallel-kit/http.ts"
+import { createDailyModelCheck } from "../parallel-kit/model-check.ts"
 import { ChannelStore, type StoredAccount } from "../parallel-kit/store.ts"
-import { cdpEvaluate, createTempProfile, findChromium, freePort, killTree, launchBrowser, removeProfile, beijingDay, randomId } from "../parallel-kit/index.ts"
+import {
+  cdpEvaluate,
+  createTempProfile,
+  findChromium,
+  freePort,
+  killTree,
+  launchBrowser,
+  removeProfile,
+  beijingDay,
+  randomId,
+} from "../parallel-kit/index.ts"
 import type { ParallelChannel, ParallelService } from "../parallel-kit/types.ts"
 
 const PREFIX = "QuWork2"
@@ -188,7 +207,10 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
       15_000,
     )
     const payload = await readBody(response)
-    if (payload?.success === false && /^(401|403|token_expired|unauthorized)$/i.test(String(payload?.code ?? payload?.data?.error_code ?? ""))) {
+    if (
+      payload?.success === false &&
+      /^(401|403|token_expired|unauthorized)$/i.test(String(payload?.code ?? payload?.data?.error_code ?? ""))
+    ) {
       throw fail("QuWork 网页登录已过期，请重新登录", 401)
     }
     if (!response.ok || !payload?.data || payload.success === false) throw fail("QuWork 账号服务暂不可用", 502)
@@ -199,10 +221,15 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
     const data = await rewardsApi(creds, "self")
     const points = data?.points_entitlement
     if (!points) throw fail("QuWork 暂未返回积分信息", 502)
-    const value = (n: unknown) => (n != null && String(n).trim() !== "" && Number.isFinite(Number(n)) ? Number(n) : null)
+    const value = (n: unknown) =>
+      n != null && String(n).trim() !== "" && Number.isFinite(Number(n)) ? Number(n) : null
     const expiring = [
       { type: "limited", amount: value(points.limited_points), at: expiryMs(points.limited_points_expires_at) },
-      { type: "subscription", amount: value(points.active_subscription?.remaining_points), at: expiryMs(points.active_subscription?.expires_at) },
+      {
+        type: "subscription",
+        amount: value(points.active_subscription?.remaining_points),
+        at: expiryMs(points.active_subscription?.expires_at),
+      },
     ]
       .filter((entry) => (entry.amount ?? 0) > 0 && entry.at > 0)
       .sort((a, b) => a.at - b.at)
@@ -222,7 +249,11 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
     // 参考工程：续期接口是 GET /api/user/refresh（不是 POST）。
     const data = await rewardsApi(creds, "refresh")
     if (!data?.token) throw fail("QuWork 积分登录续期失败，请重新网页登录", 401)
-    const next: QuCreds = { ...creds, accessToken: String(data.token), ...(data.expire ? { expiresAt: expiryMs(data.expire) } : {}) }
+    const next: QuCreds = {
+      ...creds,
+      accessToken: String(data.token),
+      ...(data.expire ? { expiresAt: expiryMs(data.expire) } : {}),
+    }
     account.credsEnc = seal(JSON.stringify(next), aad(account.id), key)
     store.touch()
     return next
@@ -334,10 +365,16 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
       updatedAt: Date.now(),
     }
     const index = store.state.accounts.findIndex(
-      (item) => item.id === id || (creds.userId !== undefined && creds.userId !== "" && item.meta?.userId === creds.userId),
+      (item) =>
+        item.id === id || (creds.userId !== undefined && creds.userId !== "" && item.meta?.userId === creds.userId),
     )
     if (index === -1) store.state.accounts.push(account)
-    else store.state.accounts[index] = { ...account, id: store.state.accounts[index].id, createdAt: store.state.accounts[index].createdAt }
+    else
+      store.state.accounts[index] = {
+        ...account,
+        id: store.state.accounts[index].id,
+        createdAt: store.state.accounts[index].createdAt,
+      }
     store.touch()
     return index === -1 ? account : store.state.accounts[index]
   }
@@ -385,6 +422,7 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
         LOGIN_URL,
       ],
       cdpPort: port,
+      visible: true,
     })
     login = { status: "waiting", error: "", browser: exe }
     const activeProfile = loginProfile
@@ -397,7 +435,12 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
         })
         if (login.status !== "waiting") return
         if (typeof raw !== "string" || raw === "") throw fail("等待 QuWork 登录超时（请在打开的窗口中完成登录）", 401)
-        const session = JSON.parse(raw) as { llmToken: string; accessToken?: string; userId?: string; expiresAt?: number }
+        const session = JSON.parse(raw) as {
+          llmToken: string
+          accessToken?: string
+          userId?: string
+          expiresAt?: number
+        }
         const account = saveAccount(
           {
             llmToken: String(session.llmToken),
@@ -444,7 +487,28 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
     return { ok: true }
   }
 
+  /**
+   * 每日模型名校验：每天首次对话时刷新一次上游模型目录；模型名对不上目录直接回 400。
+   */
+  const modelCheck = createDailyModelCheck({
+    bare: (requested) => (requested.startsWith(`${PREFIX}/`) ? requested.slice(PREFIX.length + 1) : requested),
+    names: () => getCatalog().map((model) => model.rawId),
+    refresh: async () => {
+      await discover(accountCreds(pickCandidates()[0]))
+    },
+    lastCheckDay: () =>
+      typeof store.state.extra["lastModelCheckDay"] === "string" ? store.state.extra["lastModelCheckDay"] : undefined,
+    setCheckDay: (day) => {
+      store.state.extra["lastModelCheckDay"] = day
+      store.touch()
+    },
+  })
+
   async function handleChat(res: ServerResponse, body: any, model: string, signal?: AbortSignal): Promise<void> {
+    if (await modelCheck.rejectMismatch(res, model)) {
+      console.warn(`[quwork2] 模型名与上游目录不一致：${model}（可用 ${modelCheck.names().length} 个）`)
+      return
+    }
     const raw = model.slice(PREFIX.length + 1)
     let entry = getCatalog().find((item) => item.rawId === raw)
     if (!entry) {
@@ -476,7 +540,11 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
           `${LLM_BASE}/chat/completions`,
           {
             method: "POST",
-            headers: { Authorization: `Bearer ${creds.llmToken}`, "content-type": "application/json", Accept: body.stream === true ? "text/event-stream" : "application/json" },
+            headers: {
+              Authorization: `Bearer ${creds.llmToken}`,
+              "content-type": "application/json",
+              Accept: body.stream === true ? "text/event-stream" : "application/json",
+            },
             body: JSON.stringify({ ...body, model: entry.rawId }),
             ...(signal ? { signal } : {}),
           },
@@ -496,11 +564,15 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
         return
       } catch (error) {
         lastError = error
-        if (candidates.length > 1 && [401, 402, 403, 429, 500, 502, 503, 504].includes(Number((error as any)?.status))) continue
+        if (candidates.length > 1 && [401, 402, 403, 429, 500, 502, 503, 504].includes(Number((error as any)?.status)))
+          continue
         break
       }
     }
-    if (!res.headersSent) writeJson(res, (lastError as any)?.status ?? 502, { error: { message: errorMessage(lastError ?? "QuWork 请求失败") } })
+    if (!res.headersSent)
+      writeJson(res, (lastError as any)?.status ?? 502, {
+        error: { message: errorMessage(lastError ?? "QuWork 请求失败") },
+      })
     else res.end()
   }
 
@@ -511,7 +583,11 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
     if (!account) throw fail("账号不存在", 404)
     const day = beijingDay()
     const mode = automatic ? "auto" : "manual"
-    const logCheckin = (state: "done" | "skipped" | "blocked" | "unknown" | "error", message: string, points: number | null = null) =>
+    const logCheckin = (
+      state: "done" | "skipped" | "blocked" | "unknown" | "error",
+      message: string,
+      points: number | null = null,
+    ) =>
       appendParallelCheckin({
         channel: "quwork2",
         channelName: "QuWork",
@@ -673,7 +749,9 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
     const root = raw as Record<string, any>
     const bundle = root.quwork2 && typeof root.quwork2 === "object" ? root.quwork2 : root
     const entries = Array.isArray(bundle.accounts) ? bundle.accounts : []
-    const valid = entries.filter((entry: any) => entry && typeof entry.llmToken === "string" && entry.llmToken.trim() !== "")
+    const valid = entries.filter(
+      (entry: any) => entry && typeof entry.llmToken === "string" && entry.llmToken.trim() !== "",
+    )
     if (valid.length === 0) throw fail("备份里没有可导入的 QuWork2 账号", 400)
     let removed = 0
     if (mode === "replace") {
@@ -713,7 +791,10 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
       })
       imported += 1
     }
-    if (store.state.extra.selectedId && !store.state.accounts.some((account) => account.id === store.state.extra.selectedId)) {
+    if (
+      store.state.extra.selectedId &&
+      !store.state.accounts.some((account) => account.id === store.state.extra.selectedId)
+    ) {
       store.state.extra.selectedId = ""
     }
     store.touch()
@@ -742,7 +823,8 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
       if (typeof patch.checkinHour === "number" && Number.isFinite(patch.checkinHour)) {
         store.state.settings.checkinHour = Math.min(23, Math.max(0, Math.floor(patch.checkinHour)))
       }
-      if (["round-robin", "balance", "expiry"].includes(String(patch.strategy))) store.state.settings.strategy = patch.strategy
+      if (["round-robin", "balance", "expiry"].includes(String(patch.strategy)))
+        store.state.settings.strategy = patch.strategy
       store.touch()
       return store.state.settings
     },
@@ -759,7 +841,9 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
       const account = saveAccount(
         {
           llmToken,
-          ...(typeof body.accessToken === "string" && body.accessToken.trim() !== "" ? { accessToken: body.accessToken.trim() } : {}),
+          ...(typeof body.accessToken === "string" && body.accessToken.trim() !== ""
+            ? { accessToken: body.accessToken.trim() }
+            : {}),
           ...(typeof body.userId === "string" && body.userId.trim() !== "" ? { userId: body.userId.trim() } : {}),
           ...(body.expiresAt ? { expiresAt: expiryMs(body.expiresAt) } : {}),
         },
@@ -805,8 +889,17 @@ export async function createQuWork(options: { dataDir: string }): Promise<Parall
         `${LLM_BASE}/chat/completions`,
         {
           method: "POST",
-          headers: { Authorization: `Bearer ${accountCreds(account).llmToken}`, "content-type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({ model: model.rawId, messages: [{ role: "user", content: "只回复 OK" }], max_tokens: 128, stream: false }),
+          headers: {
+            Authorization: `Bearer ${accountCreds(account).llmToken}`,
+            "content-type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            model: model.rawId,
+            messages: [{ role: "user", content: "只回复 OK" }],
+            max_tokens: 128,
+            stream: false,
+          }),
         },
         45_000,
       )

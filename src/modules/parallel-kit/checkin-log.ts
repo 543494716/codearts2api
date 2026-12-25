@@ -10,7 +10,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 export type ParallelCheckinMode = "manual" | "auto"
-export type ParallelCheckinState = "done" | "skipped" | "blocked" | "unknown" | "error"
+export type ParallelCheckinState = "done" | "skipped" | "blocked" | "unknown" | "unavailable" | "error"
 
 export interface ParallelCheckinRecord {
   id: string

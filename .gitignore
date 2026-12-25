@@ -37,6 +37,8 @@ npm-debug.log*
 
 # 上游升级脚本用来取 commit 标题的临时克隆（用完即删，残留也不该入库）
 .upgrade-upstream-tmp/
+# 手工对比上游用的浅克隆（用完即删）
+.upstream-compare/
 
 # ── 编辑器 / 系统 ──
 .idea/
@@ -50,3 +52,6 @@ npm-debug.log*
 dist/
 build/
 dist-server
+
+# 参考仓库浅克隆（codar2api 等，仅供协议调研，不入库）
+refs/

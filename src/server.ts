@@ -29,6 +29,13 @@ import { createDumate } from "./modules/dumate/index.ts"
 import { createKrowork } from "./modules/krowork/index.ts"
 import { createKbot } from "./modules/kbot/index.ts"
 import { createQuWork } from "./modules/quwork2/index.ts"
+import { createTeleagent } from "./modules/teleagent/index.ts"
+import { createCatpaw } from "./modules/catpaw/index.ts"
+import { createScnet } from "./modules/scnet/index.ts"
+import { createPhanthywork } from "./modules/phanthywork/index.ts"
+import { createInkstone } from "./modules/inkstone/index.ts"
+import { createCodar } from "./modules/codar/index.ts"
+import { createAtomCode } from "./modules/atomcode/index.ts"
 import { beijingDayKey, configureCheckinLogFile, readParallelCheckins } from "./modules/parallel-kit/checkin-log.ts"
 import { createPluginMarket } from "./modules/plugin-market/index.ts"
 import { providerIds, readGatewayState } from "./modules/gateway/gateway.service.ts"
@@ -65,7 +72,12 @@ async function toWebRequest(request, href) {
   }
   const method = request.method ?? "GET"
   const body = method === "GET" || method === "HEAD" ? undefined : await readBody(request)
-  return new Request(href, { method, headers, body, ...(body === undefined ? {} : { duplex: "half" }) })
+  return new Request(href, {
+    method,
+    headers,
+    body,
+    ...(body === undefined ? {} : { duplex: "half" }),
+  })
 }
 
 async function sendWebResponse(response, web) {
@@ -126,7 +138,11 @@ export async function createHttpServer(host, options: any = {}) {
     home: host.home,
     logger,
     onHttp502Account: ({ provider, accountId, error }) =>
-      autoDisable502.disableAccountOn502({ provider, accountId, reason: `积分查询返回 502：${error}` }),
+      autoDisable502.disableAccountOn502({
+        provider,
+        accountId,
+        reason: `积分查询返回 502：${error}`,
+      }),
     onAccountSuccess: ({ accountId }) => autoDisable502.resetAccountCounter(accountId),
   })
   await creditsCache.load()
@@ -189,11 +205,18 @@ export async function createHttpServer(host, options: any = {}) {
     rpc: (method, payload) => adminRpc(method, payload, "dashboard"),
     gateway: async () => {
       const state = await readGatewayState(host)
-      return { ok: state?.running === true && state?.enabled !== false, gateway: state, providers: providerIds(host) }
+      return {
+        ok: state?.running === true && state?.enabled !== false,
+        gateway: state,
+        providers: providerIds(host),
+      }
     },
     logger,
   })
-  const modelsService = createModelsService({ rpc: (method, payload) => adminRpc(method, payload, "models"), logger })
+  const modelsService = createModelsService({
+    rpc: (method, payload) => adminRpc(method, payload, "models"),
+    logger,
+  })
   const modelsAdmin = createModelsController({ service: modelsService })
 
   const throttle = new LoginThrottle()
@@ -201,11 +224,26 @@ export async function createHttpServer(host, options: any = {}) {
   const lingxi = await createLingxi({ dataDir: join(host.home, "lingxi") })
   const kuku = await createKuku({ dataDir: join(host.home, "kuku") })
   const dumate = await createDumate({ dataDir: join(host.home, "dumate") })
-  const kroworkCn = await createKrowork({ dataDir: join(host.home, "kroworkcn"), region: "cn", prefix: "KroWorkcn" })
-  const kroworkGlobal = await createKrowork({ dataDir: join(host.home, "krowork"), region: "global", prefix: "KroWork" })
+  const kroworkCn = await createKrowork({
+    dataDir: join(host.home, "kroworkcn"),
+    region: "cn",
+    prefix: "KroWorkcn",
+  })
+  const kroworkGlobal = await createKrowork({
+    dataDir: join(host.home, "krowork"),
+    region: "global",
+    prefix: "KroWork",
+  })
   const kbot = await createKbot({ dataDir: join(host.home, "kbot") })
   const quwork2 = await createQuWork({ dataDir: join(host.home, "quwork2") })
-  const extraChannels = [kroworkCn, kroworkGlobal, kbot, quwork2]
+  const teleagent = await createTeleagent({ dataDir: join(host.home, "teleagent") })
+  const catpaw = await createCatpaw({ dataDir: join(host.home, "catpaw") })
+  const scnet = await createScnet({ dataDir: join(host.home, "scnet") })
+  const phanthywork = await createPhanthywork({ dataDir: join(host.home, "phanthywork") })
+  const inkstone = await createInkstone({ dataDir: join(host.home, "inkstone") })
+  const codar = await createCodar({ dataDir: join(host.home, "codar") })
+  const atomcode = await createAtomCode({ dataDir: join(host.home, "atomcode") })
+  const extraChannels = [kroworkCn, kroworkGlobal, kbot, quwork2, teleagent, catpaw, scnet, phanthywork, inkstone, codar, atomcode]
   // Jet Hub「备份 / 导出」统一挂载的全部平行渠道：导出写入同名子结构，导入按同名读取。
   const parallelBackupChannels: Record<
     string,
@@ -218,13 +256,62 @@ export async function createHttpServer(host, options: any = {}) {
       export: () => exportAstudioBackup(astudio2.services.store, astudio2.services.masterKey),
       import: (raw, mode) => importAstudioBackup(astudio2.services.store, astudio2.services.masterKey, raw, mode),
     },
-    lingxi: { export: () => lingxi.exportBundle(), import: (raw, mode) => lingxi.importBundle(raw, mode) },
-    kuku: { export: () => kuku.exportBundle(), import: (raw, mode) => kuku.importBundle(raw, mode) },
-    dumate: { export: () => dumate.exportBundle(), import: (raw, mode) => dumate.importBundle(raw, mode) },
-    kroworkcn: { export: () => kroworkCn.exportBundle(), import: (raw, mode) => kroworkCn.importBundle(raw, mode) },
-    krowork: { export: () => kroworkGlobal.exportBundle(), import: (raw, mode) => kroworkGlobal.importBundle(raw, mode) },
-    kbot: { export: () => kbot.exportBundle(), import: (raw, mode) => kbot.importBundle(raw, mode) },
-    quwork2: { export: () => quwork2.exportBundle(), import: (raw, mode) => quwork2.importBundle(raw, mode) },
+    lingxi: {
+      export: () => lingxi.exportBundle(),
+      import: (raw, mode) => lingxi.importBundle(raw, mode),
+    },
+    kuku: {
+      export: () => kuku.exportBundle(),
+      import: (raw, mode) => kuku.importBundle(raw, mode),
+    },
+    dumate: {
+      export: () => dumate.exportBundle(),
+      import: (raw, mode) => dumate.importBundle(raw, mode),
+    },
+    kroworkcn: {
+      export: () => kroworkCn.exportBundle(),
+      import: (raw, mode) => kroworkCn.importBundle(raw, mode),
+    },
+    krowork: {
+      export: () => kroworkGlobal.exportBundle(),
+      import: (raw, mode) => kroworkGlobal.importBundle(raw, mode),
+    },
+    kbot: {
+      export: () => kbot.exportBundle(),
+      import: (raw, mode) => kbot.importBundle(raw, mode),
+    },
+    quwork2: {
+      export: () => quwork2.exportBundle(),
+      import: (raw, mode) => quwork2.importBundle(raw, mode),
+    },
+    teleagent: {
+      export: () => teleagent.exportBundle(),
+      import: (raw, mode) => teleagent.importBundle(raw, mode),
+    },
+    catpaw: {
+      export: () => catpaw.exportBundle(),
+      import: (raw, mode) => catpaw.importBundle(raw, mode),
+    },
+    scnet: {
+      export: () => scnet.exportBundle(),
+      import: (raw, mode) => scnet.importBundle(raw, mode),
+    },
+    phanthy: {
+      export: () => phanthywork.exportBundle(),
+      import: (raw, mode) => phanthywork.importBundle(raw, mode),
+    },
+    inkstone: {
+      export: () => inkstone.exportBundle(),
+      import: (raw, mode) => inkstone.importBundle(raw, mode),
+    },
+    codar: {
+      export: () => codar.exportBundle(),
+      import: (raw, mode) => codar.importBundle(raw, mode),
+    },
+    atomcode: {
+      export: () => atomcode.exportBundle(),
+      import: (raw, mode) => atomcode.importBundle(raw, mode),
+    },
   }
   // 插件市场：插件装到 <home>/plugins，与账号池同盘；rootDir 用于定位 vendor/pnpm
   // 与补链宿主 @deepseek-ai/* 包（见 modules/plugin-market/server/install.service.ts）。
@@ -338,6 +425,13 @@ export async function createHttpServer(host, options: any = {}) {
       "/admin/api/krowork",
       "/admin/api/kbot",
       "/admin/api/quwork2",
+      "/admin/api/teleagent",
+      "/admin/api/catpaw",
+      "/admin/api/scnet",
+      "/admin/api/phanthy",
+      "/admin/api/inkstone",
+      "/admin/api/codar",
+      "/admin/api/atomcode",
       "/admin/api/parallel-checkin",
       "/admin/plugins/api",
       "/admin/plugins/client",
@@ -362,6 +456,13 @@ export async function createHttpServer(host, options: any = {}) {
   adminApi.use("/api/krowork", adminGuard, kroworkGlobal.router)
   adminApi.use("/api/kbot", adminGuard, kbot.router)
   adminApi.use("/api/quwork2", adminGuard, quwork2.router)
+  adminApi.use("/api/teleagent", adminGuard, teleagent.router)
+  adminApi.use("/api/catpaw", adminGuard, catpaw.router)
+  adminApi.use("/api/scnet", adminGuard, scnet.router)
+  adminApi.use("/api/phanthy", adminGuard, phanthywork.router)
+  adminApi.use("/api/inkstone", adminGuard, inkstone.router)
+  adminApi.use("/api/codar", adminGuard, codar.router)
+  adminApi.use("/api/atomcode", adminGuard, atomcode.router)
   // 总览「平行渠道签到记录」：手动 / 自动签到统一事件流（全部平行渠道共用一个 JSONL）。
   adminApi.get("/api/parallel-checkin", adminGuard, (req, res) => {
     const rawLimit = Number(req.query?.limit)
@@ -379,7 +480,13 @@ export async function createHttpServer(host, options: any = {}) {
         todayAuto: todayRecords.filter((item) => item.mode === "auto").length,
         todayDone: todayRecords.filter((item) => item.state === "done").length,
         todayError: todayRecords.filter((item) => item.state === "error").length,
-        todaySkipped: todayRecords.filter((item) => item.state === "skipped" || item.state === "blocked" || item.state === "unknown").length,
+        todaySkipped: todayRecords.filter(
+          (item) =>
+            item.state === "skipped" ||
+            item.state === "blocked" ||
+            item.state === "unknown" ||
+            item.state === "unavailable",
+        ).length,
         channels: [...new Set(all.map((item) => item.channel))],
       },
       records: all.slice(0, limit),
@@ -516,7 +623,10 @@ export async function createHttpServer(host, options: any = {}) {
           sendAdminJson(res, 200, {
             type: "server-response",
             rpcId: parsedRpc?.rpcId ?? "rpc",
-            result: { ok: false, error: { message: `平行渠道备份合并失败：${String(err?.message ?? err)}` } },
+            result: {
+              ok: false,
+              error: { message: `平行渠道备份合并失败：${String(err?.message ?? err)}` },
+            },
           })
           return
         }
@@ -584,7 +694,10 @@ export async function createHttpServer(host, options: any = {}) {
           sendAdminJson(res, 200, {
             type: "server-response",
             rpcId: parsedRpc?.rpcId ?? "rpc",
-            result: { ok: false, error: { message: `备份导入响应解析失败：${String(err?.message ?? err)}` } },
+            result: {
+              ok: false,
+              error: { message: `备份导入响应解析失败：${String(err?.message ?? err)}` },
+            },
           })
           return
         }

@@ -62,6 +62,7 @@ import { connect } from "node:net"
 import { join } from "node:path"
 import * as plugin from "dsh-providers-hub"
 
+import { BROWSER_OVERRIDE_ENV, ensureBrowserPath } from "../core/browser-path.ts"
 import { createConnection } from "../core/connection.ts"
 import { pinHome } from "../core/home.ts"
 import { installLogger } from "../core/logger.ts"
@@ -163,6 +164,15 @@ export async function createHost() {
   // ⚠️ 必须在装载任何东西**之前**钉住 home：插件内部多个模块在**模块作用域**
   //    或首次调用时读 `DSH_HOME`，晚一步就会有文件落进 DSH 的目录。
   const home = pinHome()
+
+  // 浏览器路径兜底：启动环境里 PROGRAMFILES 等变量缺失/被改写（或宿主为 32 位、
+  // 被 WOW64 重定向）时，上游会「未检测到 Chrome/Chromium」而回落到系统 Edge，
+  // 部分机器上 Edge 以 code=0 自退导致浏览器登录/扫码全失败。这里只补未显式
+  // 设置 ZCODE_CHROME_PATH 的情况，用户自己指定的路径优先。
+  const browserPath = ensureBrowserPath()
+  if (browserPath !== undefined) {
+    console.log(`[codearts2api] 浏览器路径兜底：${BROWSER_OVERRIDE_ENV}=${browserPath}`)
+  }
 
   const ctx = new Context()
   // 先接日志：此后插件加载期的告警（缺服务、端点注册失败等）才看得见。

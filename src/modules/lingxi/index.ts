@@ -5,6 +5,7 @@ import { join } from "node:path"
 import express, { type NextFunction, type Request, type Response, type Router } from "express"
 
 import { resolvePort } from "../../config/env.ts"
+import { createDailyModelCheck } from "../parallel-kit/model-check.ts"
 import { APP_VERSION, LINGXI_PREFIX } from "./shared/constants.ts"
 import type { AccountPublic, ModelInfo, Settings, SystemInfo } from "./shared/types.ts"
 import { AccountService } from "./server/accounts.ts"
@@ -18,7 +19,7 @@ import { logger, setLogLevel } from "./server/logger.ts"
 import { Scheduler } from "./server/scheduler.ts"
 import { StateStore } from "./server/store/state.ts"
 import { TaskService } from "./server/tasks.ts"
-import { LingxiClient } from "./server/upstream/client.ts"
+import { LingxiClient, bareModel } from "./server/upstream/client.ts"
 
 export interface LingxiChannelOptions {
   /** 数据目录（`<home>/lingxi`）。 */
@@ -410,12 +411,31 @@ export async function createLingxi(options: LingxiChannelOptions): Promise<Lingx
     res.status(status).json({ error: message })
   })
 
+  /**
+   * 每日模型名校验：每天首次对话时刷新一次上游模型目录并记住当日已校验；
+   * 请求的模型名必须与目录完全一致（不区分大小写），对不上直接回 400，
+   * 而不是让上游以含义不明的错误拒收（典型是客户端把 `-1214` 这类型号后缀写丢了）。
+   * 目录为空（从没拉到过）时不做判断，避免把账号/网络问题误报成模型名错误。
+   */
+  const modelCheck = createDailyModelCheck({
+    bare: bareModel,
+    names: () => catalog.names(),
+    refresh: () => catalog.refresh(),
+    fetchedAt: () => catalog.current.fetchedAt,
+    lastCheckDay: () => store.scheduler.lastModelCheckDay,
+    setCheckDay: (day) => store.setScheduler({ lastModelCheckDay: day }),
+  })
+
   scheduler.start()
   void catalog.refresh().catch(() => undefined)
 
   return {
     services: { store, accounts, catalog, client, scheduler },
     async handleChat(res, body, model, signal) {
+      if (await modelCheck.rejectMismatch(res, model)) {
+        logger.warn("模型名与上游目录不一致", { model, available: modelCheck.names().length })
+        return
+      }
       await handleChat(res, { accounts, client, settings: () => store.settings }, body, model, signal)
     },
     listModels() {

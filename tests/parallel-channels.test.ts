@@ -86,6 +86,96 @@ test("平行渠道统一路由：账号列表返回 selectedId，并支持指定
   }
 })
 
+test("书生·端砚：凭据解析、模型目录、工具 schema 清洗与 API Key 通道整形", async () => {
+  const dir = tempDir("inkstone")
+  try {
+    const { createInkstone } = await import("../src/modules/inkstone/index.ts")
+    const { parseCredential } = await import("../src/modules/inkstone/session.ts")
+    const { parseBeijingMs } = await import("../src/modules/inkstone/protocol.ts")
+    const { sanitizeToolSchema, shapeApiRequest } = await import("../src/modules/inkstone/chat.ts")
+    const channel = await createInkstone({ dataDir: dir })
+    try {
+      // 粘贴文本：API Key 与 uaa-token 识别
+      const fromKey = parseCredential("sk-abcdefghijklmnop")
+      assert.equal(fromKey.apiKey, "sk-abcdefghijklmnop")
+      const payload = Buffer.from(JSON.stringify({ exp: 4102444800 })).toString("base64url")
+      const jwt = "eyJhbGciOiJIUzI1NiJ9." + payload + ".abcdefghijklmnop"
+      const fromJwt = parseCredential(jwt)
+      assert.equal(fromJwt.uaa, jwt)
+      const fromCookie = parseCredential("uaa-token=" + jwt + "; other=1")
+      assert.equal(fromCookie.uaa, jwt)
+      assert.match(fromCookie.cookie, /uaa-token=/)
+
+      // 导入备份并检查导出结构
+      const bundle = {
+        format: "inkstone/accounts",
+        version: 1,
+        accounts: [
+          {
+            name: "测试号",
+            uaaToken: jwt,
+            ssoUid: "uid-1",
+            apiKey: "sk-abcdefghijklmnop",
+            loginKind: "manual",
+          },
+        ],
+      }
+      const result = channel.importBundle(bundle, "replace") as any
+      assert.equal(result.imported, 1)
+      const exported = channel.exportBundle() as any
+      assert.equal(exported.format, "inkstone/accounts")
+      assert.equal(exported.accounts.length, 1)
+      assert.equal(exported.accounts[0].uaaToken, jwt)
+
+      // 模型目录：包含 SystemOne 决策模型
+      const models = channel.listModels() as any[]
+      assert.ok(models.some((item) => item.id === "inkstone/intern-decision-4b"))
+      assert.ok(models.some((item) => item.id === "inkstone/Auto"))
+
+      // 工具 schema 清洗：空 schema / nullable / additionalProperties
+      const cleaned = sanitizeToolSchema(
+        {
+          type: "object",
+          properties: {
+            a: { nullable: true, type: "string" },
+            b: {},
+          },
+          additionalProperties: {},
+        },
+        true,
+      )
+      assert.equal(cleaned.additionalProperties, true)
+      assert.deepEqual(cleaned.properties.a.type, ["string", "null"])
+      assert.equal(cleaned.properties.a.nullable, undefined)
+      assert.ok(Array.isArray(cleaned.properties.b.type))
+
+      // API Key 通道整形：移除思考字段、补 stream 与 include_usage
+      const shaped = shapeApiRequest(
+        {
+          model: "inkstone/glm-5.3",
+          reasoning_effort: "high",
+          thinking: { type: "enabled" },
+          messages: [{ role: "user", content: "hi" }],
+        },
+        "glm-5.3",
+      )
+      assert.equal(shaped.reasoning_effort, undefined)
+      assert.equal(shaped.thinking, undefined)
+      assert.equal(shaped.stream, true)
+      assert.equal(shaped.stream_options.include_usage, true)
+      assert.equal(shaped.model, "glm-5.3")
+
+      // 北京时间解析
+      assert.ok(parseBeijingMs("2026-12-18 15:27:18") > 0)
+      assert.equal(parseBeijingMs("bad"), 0)
+    } finally {
+      await channel.stop()
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("KroWork 代理：配置校验、认证 URL 编码与展示摘要", () => {
   assert.deepEqual(readProxyConfig(undefined), DEFAULT_PROXY_CONFIG)
   assert.deepEqual(readProxyConfig({ enabled: true, type: "socks5", host: " 127.0.0.1 ", port: "1080" }), {
@@ -110,10 +200,7 @@ test("KroWork 代理：配置校验、认证 URL 编码与展示摘要", () => {
   })
   assert.equal(normalized.type, "socks5h")
   assert.equal(normalized.port, 1080)
-  assert.equal(
-    proxyUrlOf(normalized),
-    "socks5h://user%40name:p%40ss%3Aword@proxy.example.com:1080",
-  )
+  assert.equal(proxyUrlOf(normalized), "socks5h://user%40name:p%40ss%3Aword@proxy.example.com:1080")
   assert.equal(browserProxyServer(normalized), "socks5://proxy.example.com:1080")
   assert.doesNotMatch(describeProxy(normalized), /p@ss:word|p%40ss/)
   assert.match(describeProxy(normalized), /\*\*\*/)
@@ -262,7 +349,9 @@ test("KBot 工具调用：tools/工具结果消息转换与工具调用 JSON 解
       {
         role: "assistant",
         content: null,
-        tool_calls: [{ id: "call_1", type: "function", function: { name: "get_weather", arguments: '{"city":"北京"}' } }],
+        tool_calls: [
+          { id: "call_1", type: "function", function: { name: "get_weather", arguments: '{"city":"北京"}' } },
+        ],
       },
       { role: "tool", tool_call_id: "call_1", name: "get_weather", content: "晴 25℃" },
     ],
@@ -273,8 +362,17 @@ test("KBot 工具调用：tools/工具结果消息转换与工具调用 JSON 解
   assert.match(messages[0].content, /get_weather/)
   assert.match(messages[0].content, /tool_calls/)
   assert.ok(messages.every((message) => ["system", "user", "assistant"].includes(message.role)))
-  assert.ok(messages.some((message) => message.role === "user" && message.content.includes("【工具结果") && message.content.includes("晴 25℃")))
-  assert.ok(messages.some((message) => message.role === "assistant" && message.content.includes('调用工具 get_weather({"city":"北京"})')))
+  assert.ok(
+    messages.some(
+      (message) =>
+        message.role === "user" && message.content.includes("【工具结果") && message.content.includes("晴 25℃"),
+    ),
+  )
+  assert.ok(
+    messages.some(
+      (message) => message.role === "assistant" && message.content.includes('调用工具 get_weather({"city":"北京"})'),
+    ),
+  )
 
   // tool_choice=none 时不注入工具提示词
   const noTools = buildKbotMessages([{ role: "user", content: "你好" }], tools, "none")
@@ -365,8 +463,8 @@ test("KBot 工具调用：兼容模型输出的 XML 风格 <tool_call> 标签", 
   assert.match(invoke.content, /好的/)
 
   // 未闭合的标签也能解析；未知工具名仍不误判
-  assert.equal(parseKbotToolCalls('<tool_call>get_weather city:深圳', tools).calls.length, 1)
-  assert.equal(parseKbotToolCalls('<tool_call>unknown_tool city:深圳</tool_call>', tools).calls.length, 0)
+  assert.equal(parseKbotToolCalls("<tool_call>get_weather city:深圳", tools).calls.length, 1)
+  assert.equal(parseKbotToolCalls("<tool_call>unknown_tool city:深圳</tool_call>", tools).calls.length, 0)
 })
 
 test("KBot 工具调用：兼容 DeepSeek DSML 标记的 <｜DSML｜ invoke> 写法", () => {
@@ -514,7 +612,9 @@ test("KBot 工具调用：handleChat 不再对 tools/tool 消息报 400，并返
           {
             role: "assistant",
             content: null,
-            tool_calls: [{ id: "call_1", type: "function", function: { name: "get_weather", arguments: '{"city":"北京"}' } }],
+            tool_calls: [
+              { id: "call_1", type: "function", function: { name: "get_weather", arguments: '{"city":"北京"}' } },
+            ],
           },
           { role: "tool", tool_call_id: "call_1", name: "get_weather", content: "晴 25℃" },
         ],
@@ -538,7 +638,13 @@ test("KBot 工具调用：handleChat 不再对 tools/tool 消息报 400，并返
 test("QuWork2：目录过滤非对话模型并映射标准字段", () => {
   const models = normalizeQuworkModels({
     data: [
-      { id: "deepseek-v4", display_name: "DeepSeek V4", context_length: 131072, max_tokens: 8192, ability_tags: ["tools", "reasoning", "vision"] },
+      {
+        id: "deepseek-v4",
+        display_name: "DeepSeek V4",
+        context_length: 131072,
+        max_tokens: 8192,
+        ability_tags: ["tools", "reasoning", "vision"],
+      },
       { id: "text-embedding-3", ability_tags: ["embedding"] },
       { id: "image-gen", ability_tags: ["image"] },
       { id: "glm-5", context_length: "65536", max_tokens: "4096" },
@@ -589,7 +695,12 @@ test("4 个平行渠道工厂可初始化、导出备份并可停止（无网络
 async function makeJwtFixture() {
   const { generateKeyPairSync, createSign } = await import("node:crypto")
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
-  const jwk = { ...(publicKey.export({ format: "jwk" }) as Record<string, unknown>), kid: "kro-test", use: "sig", alg: "RS256" }
+  const jwk = {
+    ...(publicKey.export({ format: "jwk" }) as Record<string, unknown>),
+    kid: "kro-test",
+    use: "sig",
+    alg: "RS256",
+  }
   const signToken = (claims: Record<string, unknown>) => {
     const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", kid: "kro-test" })).toString("base64url")
     const body = Buffer.from(JSON.stringify(claims)).toString("base64url")
@@ -634,10 +745,16 @@ test("KroWork 国内版：启动时后台保活自动续期已过期令牌，避
       )
     }
     if (url.includes("/config/model-map")) {
-      return new Response(JSON.stringify({ data: { models: {}, slots: { cn: {} } } }), { status: 200, headers: { "content-type": "application/json" } })
+      return new Response(JSON.stringify({ data: { models: {}, slots: { cn: {} } } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
     }
     if (url.includes("/credit/balance")) {
-      return new Response(JSON.stringify({ data: { totalCredits: 100 } }), { status: 200, headers: { "content-type": "application/json" } })
+      return new Response(JSON.stringify({ data: { totalCredits: 100 } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
     }
     if (url.includes("/checkin/status")) {
       const auth = String(init?.headers?.Authorization ?? init?.headers?.authorization ?? "")
@@ -647,7 +764,10 @@ test("KroWork 国内版：启动时后台保活自动续期已过期令牌，避
           headers: { "content-type": "application/json" },
         })
       }
-      return new Response(JSON.stringify({ status: 401, message: "unauthorized" }), { status: 401, headers: { "content-type": "application/json" } })
+      return new Response(JSON.stringify({ status: 401, message: "unauthorized" }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      })
     }
     if (url.includes("/checkin/claim")) {
       return new Response(JSON.stringify({ status: 200, data: { credits: 10, claimedToday: true } }), {
@@ -666,7 +786,17 @@ test("KroWork 国内版：启动时后台保活自动续期已过期令牌，避
       format: "krowork/accounts",
       version: 1,
       region: "cn",
-      accounts: [{ name: "过夜账号", enabled: true, region: "cn", userId: "u-test-1", deviceId: "d-1", key: jwt.expiredToken, refresh: "refresh-1" }],
+      accounts: [
+        {
+          name: "过夜账号",
+          enabled: true,
+          region: "cn",
+          userId: "u-test-1",
+          deviceId: "d-1",
+          key: jwt.expiredToken,
+          refresh: "refresh-1",
+        },
+      ],
     }
     channel = await createKrowork({ dataDir: dir, region: "cn", prefix: "KroWorkcn" })
     channel.importBundle(expiredBundle, "replace")
@@ -735,7 +865,10 @@ test("KroWork 国内版：签到遇上游 401 时先续期再重试一次", asyn
           headers: { "content-type": "application/json" },
         })
       }
-      return new Response(JSON.stringify({ status: 401, message: "unauthorized" }), { status: 401, headers: { "content-type": "application/json" } })
+      return new Response(JSON.stringify({ status: 401, message: "unauthorized" }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      })
     }
     throw new Error(`unexpected fetch ${url}`)
   }) as any
@@ -749,7 +882,17 @@ test("KroWork 国内版：签到遇上游 401 时先续期再重试一次", asyn
         format: "krowork/accounts",
         version: 1,
         region: "cn",
-        accounts: [{ name: "被拒账号", enabled: true, region: "cn", userId: "u-test-1", deviceId: "d-1", key: staleButUnexpired, refresh: "refresh-1" }],
+        accounts: [
+          {
+            name: "被拒账号",
+            enabled: true,
+            region: "cn",
+            userId: "u-test-1",
+            deviceId: "d-1",
+            key: staleButUnexpired,
+            refresh: "refresh-1",
+          },
+        ],
       },
       "replace",
     )

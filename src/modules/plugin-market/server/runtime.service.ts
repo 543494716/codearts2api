@@ -292,7 +292,9 @@ export function createRuntimeService(options: {
       logger?.info?.(
         `[plugin-market] ${plugin.name} 已启用` +
           (routes.length === 0 ? "" : `（RPC 路由：${routes.join(", ")}）`) +
-          (webServer.routes.length === 0 ? "" : `（HTTP 接口：${webServer.routes.map((item) => item.path).join(", ")}）`),
+          (webServer.routes.length === 0
+            ? ""
+            : `（HTTP 接口：${webServer.routes.map((item) => item.path).join(", ")}）`),
       )
       return (
         patch(plugin.slug, {

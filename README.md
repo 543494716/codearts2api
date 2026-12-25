@@ -7,7 +7,7 @@
 它不 fork 上游代码，而是直接把上游的插件装载起来 —— 所以**渠道、模型、协议、界面
 都跟着上游走**，本项目自己只负责鉴权、状态隔离与对外接口。在此之上另有**自带业务层**
 的平行渠道（`astudio2/`、`lingxi/`、`kuku/`、`dumate/`，以及 `KroWorkcn/`、`KroWork/`、
-`KBot/`、`QuWork2/`），不依赖上游插件网关，见下文
+`KBot/`、`QuWork2/`、`teleagent/`、`catpaw/`、`scnet/`、`phanthy/`、`inkstone/`、`codar/`、`atomcode/`），不依赖上游插件网关，见下文
 [「平行渠道」](#平行渠道astudio2-lingxi-kuku-与-dumate)一节。
 
 <img width="1277" height="919" alt="总览界面" src="https://github.com/user-attachments/assets/b3fc1739-37b5-43b1-a927-78c4b706fec7" />
@@ -270,17 +270,133 @@ channels:
 | `KroWork/` | KroWork 国际版 | 同上（国际地区） | 模型与积分独立于国内版；设置页支持 HTTP/HTTPS/SOCKS5(5H) 代理（可测试连接、持久化） |
 | `KBot/` | 夸克 KBot | 从本机夸克浏览器导入凭据（缺签名材料时自动用夸克内核 CDP 采集），或手动导入 | 请求带夸克签名头；支持额度查询、多账号切换与 OpenAI 工具调用（tools/tool_calls） |
 | `QuWork2/` | QuWork | 网页登录（CDP 读取 `quwork-chat-auth`），或手动导入 `llmToken` / `accessToken` | 支持多账号登录/轮换/指定账号、积分查询与每日签到 |
+| `catpaw/` | CatPaw 妙手 | 网页登录（passport 登录页 + 轮询 `poll-token` 换令牌），或手动导入 `accessToken` / 完整 `auth.json` | 支持多账号轮换/指定账号、积分（`credit/balance`）查询、手动/自动签到（上游无签到活动，如实记录为「无需签到」）与模型目录刷新（`maas/model-types`）；对话直连妙手网关 `round/event/turn` 状态机 + SSE |
+| `scnet/` | SCNet 超算互联网 | 账号密码（RSA-512 加密）/ 手机验证码 / API Key 三选一，或手动导入 JSON、纯文本（`sk-…` / 账号密码两行 / `token: eyJ…`）；桌面端加密会话文件拒绝导入 | 登录后自动补齐团队账号、模型授权与 Activity API Key；额度按模型聚合套餐，每日自动签到（北京时间）领活动券 + 设备券；对话直连 `api.scnet.cn` 并统一转成 OpenAI SSE / 非流式 |
+| `phanthy/` | PhanthyWork | OAuth 2.1 + PKCE 粘贴授权码（完成页地址或 `code#state`），或手动导入 `refresh_token` / `credentials.json` | 三把 Ed25519 设备密钥 + 桌面设备注册 + `desktop-inference-v2` 推理证明；积分钱包与套餐查询、每日登录积分签到；对话按 Anthropic `/v1/messages` 协议并输出 OpenAI SSE / 非流式，转发前清洗注入提示词中的模型身份声明 |
+| `inkstone/` | 书生·端砚（InternInkStone） | API Key（`sk-…`，长期有效）、官方登录页（服务端拉起独立浏览器窗口，登录后自动捕获 `?code=` 换 `uaa-token`，失败可粘贴回跳地址手动完成）、或手动导入 `uaa-token` Cookie / 账号 JSON | 双通道统一：有 `uaa-token` 走客户端协议通道（`/api/orbit/v1/local-agent/*`，单价更低），否则 `auto` 自动降级到 OpenAI 兼容 API Key 通道；模型统一暴露为 `inkstone/<model>`，额外暴露 SystemOne 决策模型 `inkstone/intern-decision-4b`；额度按 5 小时 / 7 天窗口 + 月度免费包，每月免费墨点签到（官方幂等接口，按北京时间月份，每账号每月一次） |
+| `codar/` | Codar 科搭 | 网页登录（服务端拉起独立浏览器打开 `codar-web.speedai.com`，微信扫码 / 手机号登录后在页面内捕获登录响应与 `/api/web/auth/speedai` 请求头里的 JWT——新版网页端 token 不落 localStorage，同时保留旧版 localStorage 读取兜底），或粘贴 JWT 令牌（`eyJ…`，调 `/api/user/self` 校验身份），或从本机 Codar 客户端导入（`~/.codar/config.json` 的 `provider_profiles[].speedai.token`）；手动导入纯文本/JSON 可一次含多条 JWT | 上游原生 OpenAI 兼容，`/v1/chat/completions` 去掉前缀后直连 `api.claw.speedai.com` 透传（流式/非流式、`tools`/`tool_calls` 原样）；模型目录来自公开接口 `/v1/codar/models`（带 `context_window`，网关按它做通用压缩），统一暴露为 `codar/<model>`；额度 `/v1/gettoken`（失败回退 `/v1/agent/balance`）；每日签到 `/v1/daily-sign/status` → `/v1/daily-sign`（上游今日已签记 `done` 并展示「今日已签到」）；JWT 到期前自动 `/v1/token/refresh` 续期，可选保活定时换新 |
+| `atomcode/` | AtomCode | 浏览器 OAuth（服务端拉起独立临时 profile 浏览器窗口打开 AtomGit 授权页，登录代理 `/auth/login` → 轮询 `/auth/check` → `/auth/token`，可连续登录多个不同账号），或手动导入含 `accessToken` / `refreshToken` / `uid` 的 JSON | 三服务面：OAuth broker `acs.atomgit.com`、CodingPlan `api.gitcode.com/api/v5`（套餐状态/模型目录/领取套餐）、对话网关 `llm-api.atomgit.com/v1`；对话请求带 `atomcode-signing-v1` 签名头与 `x-atomcode-session-id`（按账号持久化 UUID），版本号 UA 自动跟踪 `Cargo.toml`（12h TTL）；模型按套餐档位实时拉取并清洗成安全 key（真实 id 存 `rawId`），统一暴露为 `atomcode/<key>`，失败/未登录回退内置兜底模型；额度展示主用量窗口「已用/总量」并保留完整多窗口；「签到」即按 Max→Pro→Lite 幂等领取套餐（无需领取时记 `skipped`）；令牌过期前自动刷新，400/401/403 进入 15min 冷却；每日模型名校验已接入 |
 
 - 每个渠道都支持在管理面板里手动粘贴 JSON 凭据导入、重复登录添加多个账号、指定当前账号、账号启停/改名/删除/刷新/测试、模型可见性开关与备份导出/导入。
-- Jet Hub 设置里的「备份 / 导出」会同步写入全部平行渠道子结构（`astudio2`/`lingxi`/`kuku`/`dumate`/`kroworkcn`/`krowork`/`kbot`/`quwork2`），「恢复」时一并按合并/替换导入。
+- **对话历史自动压缩**：所有平行渠道在 `/v1/chat/completions` 转发前都会按模型目录里的上下文窗口（`context_window`）检查历史长度，超限时自动裁剪旧轮次并折叠成结构化交接摘要插回，避免长会话膨胀与上游拒收（含旧四个渠道 `astudio2`/`lingxi`/`kuku`/`dumate`，以及 TeleAgent 独立入口 `/v1/chat/completions`）。压缩只在完整轮次的安全切点进行，绝不拆散 `tool_calls`/`tool` 配对、不删 `tools` 定义、保留 `system`/`developer` 消息。`phanthy/` 已在自身按 Anthropic 协议压缩（含 `cache_control`），网关会跳过通用 OpenAI 层压缩以免二次折叠。
+- **每日模型名校验**：所有平行渠道在转发对话前，每天首次请求会刷新一次上游模型目录并比对请求的模型名（剥离渠道前缀后、不区分大小写）；对不上目录时直接回 `400`（`invalid_request_error` / `model_not_found`），报错里带近似模型名建议与当前可用列表，避免上游以含义不明的错误拒收或渠道悄悄回退到默认模型。目录为空（还没拉到过或账号/网络异常）时跳过判断，刷新失败按 1 分钟退避重试，不阻断对话；内置静态目录的渠道（如 `teleagent/`）不刷新但仍比对。
+- Jet Hub 设置里的「备份 / 导出」会同步写入全部平行渠道子结构（`astudio2`/`lingxi`/`kuku`/`dumate`/`kroworkcn`/`krowork`/`kbot`/`quwork2`/`teleagent`/`catpaw`/`scnet`/`phanthy`/`inkstone`/`codar`/`atomcode`），「恢复」时一并按合并/替换导入。
 - 带有效期的临时凭据到期后需重新登录；备份文件里的凭据为明文，请按敏感信息保管。
-- 渠道管理页左侧「平行渠道」分组里会多出这 4 行；路由页面为 `/kroworkcn`、`/krowork`、`/kbot`、`/quwork2`。
+- 渠道管理页左侧「平行渠道」分组里会多出下面这些行；路由页面为 `/kroworkcn`、`/krowork`、`/kbot`、`/quwork2`、`/teleagent`、`/catpaw`、`/scnet`、`/phanthy`、`/inkstone`、`/codar`、`/atomcode`。
+- 其中 `TeleAgent/`（路由 `/teleagent`，管理接口 `/admin/api/teleagent`）是**自包含渠道**：账号密码登录、签到、保活、对话全部内置实现，不依赖 Agent2API 或本机 TeleAgent 客户端；管理页提供完整的账号/登录/签到/保活操作。
+
+#### TeleAgent 概览（自包含）
+
+- **自包含原则**：`teleagent` 是一个自成体系的平行渠道：账号密码登录（RSA + 自动识别滑块验证码 → `operationToken` JWT）、每日自动/手动签到、云电脑实例保活与自愈、对话直连云端 sapi（`https://agent.teleai.com.cn/superCowork/sapi/api/v1/chat/completions`，两步 HMAC `superagent-auth-v1`）。不依赖 Agent2API、不要求本机安装 TeleAgent 客户端、不依赖主服务的 Jet Hub 上游网关。
+- **两种启动方式**：
+  - 嵌入主服务：随 `pnpm start` 一起加载，管理页 `/teleagent`，网关内按前缀直接分流。
+  - 独立进程：`pnpm run start:teleagent`（开发 `pnpm run dev:teleagent`），只暴露 TeleAgent 自己的 `/v1/models`、`/v1/chat/completions`、`/health` 与 `/admin/api/teleagent`。
+- **配置结构**：
+  - 数据目录：`TELEAGENT_DATA_DIR`（或 `--data-dir`），默认 `<CODEARTS2API_HOME 或 ~/.codearts2api>/teleagent`。
+  - 状态文件 `<dataDir>/state.json`：`{ version, settings: { rotate, autoCheckin, checkinHour, keepaliveEnabled, keepaliveRefreshSec, autoRelogin, gatewayRelayKey, reasoningDefault }, accounts: [...], hidden: [], extra: {} }`；账号凭据（token / 密码）以 AES-256-GCM 加密存于 `accounts[].credsEnc`，主密钥在 `<dataDir>/secret.key`（可用 `TELEAGENT_SECRET_KEY` 指定）。
+  - 访问密钥：`<dataDir>/client-key` 自动生成（也可用 `TELEAGENT_API_KEY`/`--client-api-key` 指定），客户端以 `Authorization: Bearer <key>` 调用 `/v1/*`；`TELEAGENT_ADMIN_KEY`（或 `--admin-api-key`）设置后，`/admin/api/teleagent/*` 需 Bearer 校验；未设置时管理接口仅允许回环地址访问。
+  - 监听参数：`TELEAGENT_HOST`（默认 `127.0.0.1`）、`TELEAGENT_PORT`（默认 `8090`），也可用 `--host` / `--port`。
+- **登录**：管理页「账号密码登录」填手机号 + 密码即可（滑块自动识别）；也支持「手动导入」粘贴网页端 Cookie 中的 `operationToken`（JWT）。勾选「记住密码」后会话失效（401）会自动用保存的密码重登。最多 20 个账号，可轮换/指定账号。
+- **签到**：`checkDayTask` 查今日状态 → 未领则 `checkTask?type=daily_login` → 刷新余额；自动签到按北京时间到点后每账号每天最多一次，手动签到支持单账号与全部账号；签到事件写入总览「平行渠道签到记录」。
+- **保活**：每轮 `instance/list` → 关机/排队自动 `instance/start` 拉起 → `instance/refresh` / `instance/heartbeat` 活跃信号 → `instance/connect` 换票；间隔默认 1800 秒（可配置 120–7200）。
+- **模型暴露规则**：内置 TeleAgent 官方模型目录（`chat-pro` / `chat-flagship` / `chat-flash` / `xing4.1-preview` / `qwen4-max` / `kimi-k3.1-pro-a` / `deepseek-v4.1-flash-1214`），统一暴露为 `teleagent/<model>`。前缀兼容 `teleagnet/`（备用拼写），两者都通过同一个 `matchesModel` 判定。任何不匹配这两个前缀的模型在独立入口直接返回 400，不会回落到上游网关。
+- **对话**：请求体经白名单过滤后发往云端 sapi，携带两步 HMAC 签名头与内置网关 Key；对话前有内容预检（明确 `passed=true` 才放行）；上游 SSE 逐帧透传并脱敏（改写 `model` 为客户端请求值）。401/登录页时提示重新登录。
+- **备份**：备份子结构 `teleagent` 保存设置与账号池（token / 密码为明文，请按敏感信息保管）；`replace` 整体替换、`merge` 合并。
+- **管理接口**（`/admin/api/teleagent`，嵌入主服务时需管理密钥；独立进程按上述管理鉴权）：`GET /endpoint`、`GET /system`、`GET /settings`、`PUT /settings`、`GET /accounts`、`POST /accounts/import`、`POST /login/start`、`GET /login/poll`、`POST /checkin`、`POST /accounts/:id/checkin`、`GET /models`、`POST /models/refresh`、`POST /models/visibility`、`GET /export`、`POST /import`。
+
+#### CatPaw 妙手概览（自包含）
+
+- **协议来源**：参考 [MUHUIX/AgentHub](https://github.com/MUHUIX/AgentHub) 的 CatPaw 管理协议（`credentials`/`catalog`/`balance`/`management`）与开源实现 `magpie-catpaw-auth` 的对话协议，在 `src/modules/catpaw/` 内置实现，不依赖上游插件网关。
+- **登录 / 凭据**：管理页「网页登录」会在新标签页打开妙手 passport 登录页（`/api/gateway/passport/login-config`），服务端每 2 秒轮询 `/api/gateway/passport/poll-token?sid=` 换取 `accessToken`，再调 `current-user` 取用户信息并加密落盘。也支持手动导入 `{"token":"X-Passport-Token","uid":"可选","name":"可选"}` 或完整 `auth.json`（`auth.accessToken` / `account.loginName`）。最多 20 个账号，可轮换/指定账号。
+- **对话**：直连妙手网关 `https://ai.catpaw.meituan.com`，按状态机转发 `POST /api/agent/conversation/round`（新会话全量历史 / 会话续接新消息）、`event`（`running` / `completed` / `failed` / `canceled`）、`turn`（`text/event-stream` SSE）与 `turn/stop`；支持会话续接（fingerprint 链匹配）与工具结果续接（`tool_call_id` 匹配），OpenAI 侧支持 `tools` / `tool_choice`、图片输入（`image_url`）与 `reasoning_content`。请求头固定携带 `source: CatX`、`mode: CATX_APP`、`toolVersion: 2.0.2`、`permissionMode: unsafeBypassPermissions`。
+- **积分与模型**：积分走 `https://catx.nocode.cn/api/gateway/credit/balance`（`X-Auth-Token`）；模型清单以内置静态表（`longcat-2.0`、`glm-5.3-flashx`、`glm-5.3-flash`、`glm-5.3`、`deepseek-v4-flash`、`deepseek-v4-pro`、`minimax-m3`、`kimi-k3` 等）为底，可刷新账号专属目录（`POST /api/agent/maas/model-types`），统一暴露为 `catpaw/<model>`。
+- **签到与保活**：参考 AgentHub 的语义，CatPaw（美团）上游没有每日签到活动，手动签到与每日自动签到（`settings.autoCheckin` / `checkinHour`，默认 9 点北京时间）均如实返回 `state: "unavailable"`（“CatPaw（美团）无签到活动，无需操作”）并记入签到日志与账号 `checkin` 状态；自动签到每账号每天最多记录一次。保活方面上游没有 token 续期/心跳接口（AgentHub 与社区实现均只读 `accessToken`，过期即 401），当前仅在 401 时记录 15 分钟冷却错误并清会话注册表，需重新登录刷新凭据。
+- **管理接口**（`/admin/api/catpaw`）：`GET /endpoint`、`GET /system`、`GET /settings`、`PUT /settings`、`GET /accounts`、`POST /accounts/import`、`POST /login/start`、`GET /login/poll`、`POST /login/cancel`、`POST /accounts/:id/checkin`、`POST /checkin`、`GET /models`、`POST /models/refresh`、`POST /models/visibility`、`GET /export`、`POST /import`，以及通用账号操作（改名/启停/删除/刷新/测试/指定当前账号）。
+- **状态目录**：`<CODEARTS2API_HOME>/catpaw`；凭据以 AES-256-GCM 加密存于 `accounts[].credsEnc`，主密钥在 `<dataDir>/secret.key`（可用 `CATPAW_SECRET_KEY` 指定）。备份子结构 `catpaw`。
+
+#### SCNet 超算互联网概览（自包含）
+
+- **协议来源**：按 `.scnet-ref`（SCNet 桌面端 4.4.0 的协议笔记与 Rust 实现）在 `src/modules/scnet/` 内置实现，不依赖上游插件网关、不依赖 SCNet 客户端。
+- **两套面**：管理面 `https://www.scnet.cn`（`token` 请求头 + 会话 Cookie，固定 `source: Electron`、`version: 4.4.0`）；模型面 `https://api.scnet.cn/api/llm/v1`（`Authorization: Bearer sk-…`）。
+- **登录**（管理页 `/scnet` 的「登录 / 导入」弹窗内有三个子页签）：
+  - 账号密码：模块内置 RSA **SPKI 公钥 + PKCS#1 v1.5** 加密密码后 base64 提交（明文上限 53 字节）；勾选「记住密码」后会话失效可自动重登。
+  - 手机验证码：`POST /login/sms/send` 保存发码响应的 Cookie 快照与 `smsId`（10 分钟有效）→ `POST /login/sms/verify` 复用该 Cookie 快照并附随机 `sensors_anon_id` 完成校验。
+  - API Key：填 `sk-` 开头、长度 ≤ 512 的 Key，调用模型列表探活；此类账号**没有管理面会话**，不做额度与签到（管理页会标注「仅 API Key」）。
+- **会话续期**：管理请求 401 时先 `current-user-info?includeToken=true&refresh=true` 续期；失败用桌面令牌重建会话；再失败用已保存的密码重登。
+- **凭据导入**：JSON、纯文本（`sk-…`、两行「账号↵密码」、`token: eyJ…`）、Agent2API 导出结构都能递归提取；遇到桌面端 `desktopActiveSession.encrypted` 或加密 `sessions.json` 会明确拒绝，并提示改用密码 / 验证码 / API Key。
+- **额度**：`/acx/charge/account/llmapi/resource/list/statistics` 按模型聚合套餐（过滤停用/过期，保留余额为 0 的有效套餐），叠加同模型总上限与余额，到期时间取最晚；结果缓存在账号状态里，概览与账号列表共用。
+- **签到**：先查 `clientActivity` 并领取每日活动券，再按「每账号每活动一次」领取设备券（券码 = 设备序列号 AES-128-ECB/Pkcs7/base64）；上游返回 `1001`（已领完）不标记已领，留待后续重试。手动签到支持单账号与全部账号，每日自动签到按北京时间到点后每账号最多一次；事件写入总览「平行渠道签到记录」，失败不影响对话。
+- **模型暴露规则**：目录来自 `GET /api/llm/v1/models`（启动后台拉一次，可手动刷新，刷新失败自动换下一个可用账号重试），统一暴露为 `scnet/<model>`；前缀判定大小写不敏感（`SCNet/` 也能路由），转发时剥前缀还原上游模型 ID。
+- **对话**：上游固定 `stream: true` 且补 `stream_options.include_usage`；客户端要流式就逐帧转 SSE 并保证有结束原因与 `[DONE]`，非流式则聚合增量拼成标准 completion（上游直接回 JSON 时也能转 SSE/completion）。SSE 不设整体超时，客户端断开即中止上游。错误映射：401/403 → `login_required`、402 或 `Insufficient Balance` → `quota_exhausted`、429 → `rate_limited`、其余 4xx 保留状态、5xx → 502；所有错误消息统一脱敏 API Key / 访问令牌 / 密码 / `eyJ` 开头 JWT。
+- **设置项**：`rotate`（轮换）、`autoCheckin`（每日自动签到）、`checkinHour`（0–23，默认 9）。指定账号会自动停止轮换。
+- **状态目录**：`<CODEARTS2API_HOME>/scnet`；凭据以 AES-256-GCM 加密存于 `accounts[].credsEnc`（AAD 为 `scnet:<账号 id>`），主密钥在 `<dataDir>/secret.key`（可用 `SCNET_SECRET_KEY` 指定）。备份子结构 `scnet`，导出的 `format` 为 `scnet/accounts`。
+- **管理接口**（`/admin/api/scnet`）：`GET /endpoint`、`GET /system`、`GET /settings`、`PUT /settings`、`GET /accounts`、`POST /accounts/import`、`POST /login/start`、`GET /login/poll`、`POST /login/cancel`、`POST /login/sms/send`、`POST /login/sms/verify`、`POST /accounts/:id/checkin`、`POST /checkin`、`GET /models`、`POST /models/refresh`、`POST /models/visibility`、`GET /export`、`POST /import`，以及通用账号操作（改名/启停/删除/刷新/测试/指定当前账号）。
+
+#### PhanthyWork 概览（自包含）
+
+- **协议来源**：按 `.phanthy-ref`（[`1720609125/phanthywork-agent2api`](https://github.com/1720609125/phanthywork-agent2api) 的 Rust 实现）在 `src/modules/phanthywork/` 内置实现，对齐 PhanthyWork 桌面端 2.56.2 + `phanthy-codeo` 0.2.22 内核，不依赖上游插件网关、不依赖 PhanthyWork 客户端。
+- **登录 / 凭据**（管理页 `/phanthy` 的「网页授权登录 / 导入」弹窗）：
+  - 网页授权：点「打开授权页」访问 `code.phanthy.com/oauth/authorize`（OAuth 2.1 + PKCE S256，`code=true` 粘贴式，不依赖本机回调），登录后把完成页地址（`https://code.phanthy.com/oauth/code/success?code=…`）或页面上的 `code#state` 粘贴回来点「完成登录」，用本次流程的 `code_verifier` 换 `access_token` / `refresh_token`。
+  - 手动导入：粘贴 `refresh_token`、整个 `credentials.json`（递归提取 `refresh_token` / `refreshToken`）或授权码 / 回跳地址；可选客户端画像 `macos-arm64`（默认）/ `macos-x64` / `windows-x64`。
+  - 令牌续期：`access_token` 提前 60 秒过期时用 `refresh_token` 走 `/oauth/token` 续期并保留原设备指纹。
+- **设备身份与证明**：每个账号本地生成三把互不相同的 Ed25519 密钥（identity / device / inference），`installationId` 由 identity 公钥派生；首次对话 / 签到 / 刷新前用 v1 签名注册桌面设备（`POST /api/oauth/desktop-installations/register`）并换发推理票（`POST /api/oauth/activities/summary`），设备注册的 `device_signature` 与 `v1` 头共用同一组 `timestamp` / `nonce`（与参考 `api::send_signed` 一致）；对话请求带 `x-phanthy-cli-device` 虚拟指纹与 `desktop-inference-v2` 证明头。若账号已在官方桌面端绑定其它设备（409），对话不可用，但模型目录、额度与签到仍可用。
+- **额度与签到**：`/api/work/rewards` + `/api/oauth/usage/summary` 展示可用积分与套餐来源；签到先查 `/api/oauth/rewards?type=daily_login` 核对今日是否已领，未领才提交 `/api/oauth/activities/daily-login/claim`（幂等键 `daily:<installationId>:<日期>`），用前后账单差核对到账积分。手动签到支持单账号与全部账号，每日自动签到按北京时间到点后每账号最多一次，事件写入总览「平行渠道签到记录」；签到或刷新领到积分后会立即刷新额度缓存，避免界面仍显示旧余额。
+- **模型暴露规则**：目录来自 `GET /api/phanthy_code/models`（启动后台拉一次，可手动刷新，刷新失败自动换下一个可用账号重试），统一暴露为 `phanthy/<model>`。
+- **对话**：转发前清洗 host / 第三方 Agent 注入提示词中的模型身份声明（Claude Code / DeepSeek Harness / 当前模型等），按 Anthropic `/v1/messages` 协议整形请求（`stream: true`、`max_tokens` 取目录上限与 128000 的较小值、`thinking.adaptive` + `output_config.effort`、system/messages 转 block 数组并加 `cache_control` 标记）；对话历史超上下文窗口时自动压缩（参考 cc-switch：只从完整轮次安全切点裁剪、绝不拆散 `tool_use`/`tool_result` 配对、保留 `tools` 定义、旧历史折叠成交接摘要插回，避免长会话膨胀与上游拒绝）；对话前 `task_quality` 预检，结束后补发伴随上报；解析上游 Anthropic SSE 并输出 OpenAI 流式分片或非流式 completion，保留 `usage` 与 `reasoning_content` / `tool_calls`；401 自动刷新令牌重试一次。错误按内容拦截 / 额度限流 / 令牌过期 / 其它分类映射并脱敏。
+- **设置项**：`rotate`（轮换）、`autoCheckin`（每日自动签到）、`checkinHour`（0–23，默认 9）、`keepaliveEnabled`（保活，默认关闭）、`keepaliveRefreshSec`（保活间隔 120–7200 秒，默认 1800）。指定账号会自动停止轮换。保活开启后按间隔提前续期 `access_token`、维持桌面设备注册与推理票并刷新额度，避免长期不对话导致票过期。
+- **状态目录**：`<CODEARTS2API_HOME>/phanthywork`；凭据以 AES-256-GCM 加密存于 `accounts[].credsEnc`（AAD 为 `phanthy:<账号 id>`），主密钥在 `<dataDir>/secret.key`（可用 `PHANTHY_SECRET_KEY` 指定）。备份子结构 `phanthy`，导出的 `format` 为 `phanthy/accounts`。
+- **管理接口**（`/admin/api/phanthy`）：`GET /endpoint`、`GET /system`、`GET /settings`、`PUT /settings`、`GET /accounts`、`POST /accounts/import`、`POST /login/start`、`GET /login/poll`、`POST /login/choice`、`POST /login/cancel`、`POST /accounts/:id/checkin`、`POST /checkin`、`GET /models`、`POST /models/refresh`、`POST /models/visibility`、`GET /export`、`POST /import`，以及通用账号操作（改名/启停/删除/刷新/测试/指定当前账号）。
+
+#### 书生·端砚概览（自包含）
+
+- **协议来源**：参考 [`1214368261/agent2api-wasm-intern-inkstone`](https://github.com/1214368261/agent2api-wasm-intern-inkstone)（AGPL-3.0-only）在 `src/modules/inkstone/` 内置实现，不依赖上游插件网关、不要求本机安装 Agent2API WASM 插件。
+- **双通道**：客户端协议通道（`uaa-token` + `ssoUid`，直连 `/api/orbit/v1/local-agent/*`，相对单价约为 API Key 通道的 1/25）与 API Key 通道（OpenAI 兼容 `sk-` Key）；`auto`（默认）优先客户端通道，登录态缺失/过期时自动降级到 API Key 通道，也可在设置里强绑 `client` / `api_key`。
+- **登录 / 凭据**（管理页 `/inkstone` 的登录弹窗）：API Key；官方登录页（服务端拉起独立临时 profile 浏览器窗口，登录后自动捕获 `?code=` 换 `uaa-token`，自动捕获失败时把带 `code` 的完整地址粘贴回来即可）；手动导入 `uaa-token`（`eyJ…`）/ 控制台 Cookie / 账号 JSON / 纯文本。可选阿里云人机验证，多账号轮换或指定当前账号，凭据以 AES-256-GCM 加密落盘。
+- **模型暴露规则**：目录来自客户端通道 `GET /api/orbit/v1/local-agent/models` 或 API Key 通道 `GET /v1/models`（启动后台拉一次，可手动刷新），统一暴露为 `inkstone/<model>`；模型条目带 `context_window`、`input`、`supports_tools`、`supports_reasoning`，网关按 `context_window` 做对话历史自动压缩。额外暴露 SystemOne 决策模型 `inkstone/intern-decision-4b`（走 `/v1/systemone`）。支持深度思考、工具调用、图片输入与会话复用。
+- **额度与签到**：额度为 5 小时 / 7 天限速窗口 + 月度免费包，展示「墨点」；每月免费墨点走官方幂等接口，按北京时间月份记录，每账号每月最多提交一次，支持手动签到与每日自动签到（`settings.autoCheckin` / `checkinHour`，默认 9 点），事件写入总览「平行渠道签到记录」。仅 API Key 账号没有管理面会话，无法查询额度与领取墨点。
+- **状态目录**：`<CODEARTS2API_HOME>/inkstone`；主密钥在 `<dataDir>/secret.key`（可用 `INKSTONE_SECRET_KEY` 指定），凭据加密存于 `accounts[].credsEnc`。备份子结构 `inkstone`，`replace` 整体替换、`merge` 合并。
+- **管理接口**（`/admin/api/inkstone`）：`GET /endpoint`、`GET /system`、`GET/PUT /settings`、`GET /accounts`、`POST /accounts/import`、`POST /accounts/import-local`、`POST /login/start`、`GET /login/poll`、`POST /login/cancel`、`POST /checkin`、`GET /models`、`POST /models/refresh`、`POST /models/visibility`、`GET /export`、`POST /import`，以及通用账号操作（改名/启停/删除/刷新/测试/指定当前账号/单账号签到）。
+
+#### Codar 科搭概览（自包含）
+
+- **协议来源**：参考 `refs/codar2api`（Go 实现，克隆于 `refs/`，已加入 `.gitignore` 不入库）在 `src/modules/codar/` 内置实现，不依赖上游插件网关、不要求本机安装 Codar 客户端。
+- **上游服务**：对话与模型面 `https://api.claw.speedai.com`（`/v1/chat/completions`、`/v1/codar/models`、`/api/user/self`），钱包与签到面 `https://api.kuaipaper.com`（`/v1/gettoken`、`/v1/agent/balance`、`/v1/daily-sign*`、`/v1/token/refresh`）；统一 `Authorization: Bearer <JWT>`。
+- **登录 / 凭据**（管理页 `/codar` 的登录弹窗）：
+  - 网页登录（弹浏览器）：点击「网页登录（打开浏览器）」后由服务端拉起独立临时 profile 的 Chrome/Edge（CDP 调试端口，不影响日常浏览器），打开 `https://codar-web.speedai.com/`；用户在窗口里用微信扫码或手机号完成登录后，服务端在页面内注入钩子捕获 JWT——新版 codar-web 网页端模式下 token 只留在页面内存与 cookie 会话（`/api/web/auth/speedai`），不写入 localStorage，因此改为截获登录接口响应（`/v1/login`、`/v1/bind-phone`、`/v1/user/verify_ip`、`/v1/wechat/login/status`、`/v1/app-login/token`，忽略 `code=201`、`ip_verify_required`、`bind_phone_required` 的临时 token）与 `/api/web/auth/speedai` 请求头里的 Bearer token，同时保留旧版 localStorage（`token` / `codar-session` / `codar-auth`）兜底读取；捕获后校验身份、加密落盘并自动关闭浏览器；等待上限 5 分钟，可取消。
+  - 粘贴 JWT 令牌（`eyJ…`），调 `GET /api/user/self` 校验身份后加密落盘。
+  - 从本机 Codar 客户端导入：读取 `~/.codar/config.json`（`provider_profiles[].speedai.token`，解析失败时正则扫描全部 JWT），一次可导入多个账号并自动去重。
+  - 手动导入：接受纯文本或 JSON，可一次含多条 JWT。
+  - 最多 20 个账号，可轮换或指定当前账号，凭据以 AES-256-GCM 加密落盘。
+- **令牌续期**：JWT 剩余有效期不足 10 分钟（对话或刷新额度前）或保活触发时调用 `POST /v1/token/refresh` 换新；上游 401 标记账号会话失效（15 分钟冷却，避免重复报错）并返回 `login_required`。
+- **模型暴露规则**：目录来自公开接口 `GET /v1/codar/models`（启动后台拉一次，可手动刷新，结果随状态缓存），过滤 `_` 开头的隐藏项，统一暴露为 `codar/<model>`；条目带 `context_window` / `max_tokens` / `protocol`，网关按 `context_window` 做通用对话历史自动压缩。
+- **额度与签到**：额度 `POST /v1/gettoken`（`agent_token` / `token` / `rewrite_token`），失败（非 401/网络错误）回退 `POST /v1/agent/balance` 的 `agent_balance`，账号卡片展示「积分」；签到先查 `POST /v1/daily-sign/status`，上游今日已签时账号状态记 `done`、文案「今日已签到」（签到日志仍记 `skipped` 表示本次未领取；升级前遗留的 `skipped + 今日已签到` 记录在账号视图归一为已签），未签才提交 `POST /v1/daily-sign` 拿 `granted` / `expire_at` / `agent_balance` 并立即刷新额度；手动签到支持单账号与全部账号，每日自动签到按北京时间到点后每账号每天最多一次，事件写入总览「平行渠道签到记录」。
+- **对话**：上游原生 OpenAI 兼容，`/v1/chat/completions` 去掉 `codar/` 前缀后原样转发到 `api.claw.speedai.com/v1/chat/completions`（模型名还原为上游 ID），响应经通用中继透传（SSE 字节流原样，JSON 改写回请求的模型名）；支持 `stream`、`tools`/`tool_calls` 与上游透传的全部参数。
+- **设置项**：`rotate`（轮换）、`autoCheckin`（每日自动签到）、`checkinHour`（0–23，默认 9）、`keepaliveEnabled`（保活，默认关闭）、`keepaliveRefreshSec`（保活间隔 120–7200 秒，默认 1800）。指定账号会自动停止轮换；保活开启后按间隔调用 `/v1/token/refresh` 强制换新 JWT 并刷新积分缓存。
+- **状态目录**：`<CODEARTS2API_HOME>/codar`；凭据以 AES-256-GCM 加密存于 `accounts[].credsEnc`（AAD 为 `codar:<账号 id>`），主密钥在 `<dataDir>/secret.key`（可用 `CODAR_SECRET_KEY` 指定）；模型目录缓存写在 state.json 的 `extra.models`。备份子结构 `codar`，导出的 `format` 为 `codar/accounts`。
+- **管理接口**（`/admin/api/codar`）：`GET /endpoint`、`GET /system`、`GET /settings`、`PUT /settings`、`GET /accounts`、`POST /accounts/import`、`POST /accounts/import-local`、`POST /login/start`、`GET /login/poll`、`POST /login/cancel`、`POST /accounts/:id/checkin`、`POST /checkin`、`GET /models`、`POST /models/refresh`、`POST /models/visibility`、`GET /export`、`POST /import`，以及通用账号操作（改名/启停/删除/刷新/测试/指定当前账号）。
+
+#### AtomCode 概览（自包含）
+
+- **协议来源**：参考 `aqiu817/magpie-atomcode` 在 `src/modules/atomcode/` 内置实现，不依赖上游插件网关、不要求本机安装 AtomCode 客户端。
+- **上游服务**：OAuth 登录代理 `https://acs.atomgit.com`（`GET /auth/login?provider=atomgit`、`GET /auth/check?state=`、`GET /auth/token?state=`、`POST /oauth/refresh`）；CodingPlan REST `https://api.gitcode.com/api/v5`（`GET /coding-plan/status-v2`、`GET /models-v2?plan_type=`、`POST /claim-v2`）；对话网关 `https://llm-api.atomgit.com/v1/chat/completions`。
+- **登录 / 凭据**（管理页 `/atomcode` 的登录弹窗）：浏览器 OAuth 授权（服务端代理发起登录并轮询状态，完成后换取令牌；授权页由服务端用独立临时 profile 的浏览器窗口打开，不复用日常浏览器会话，可连续登录多个不同 AtomGit 账号，完成/取消/过期/关闭渠道时自动关闭窗口），或手动导入含 `accessToken`（`access`）/ `refreshToken`（`refresh`）/ `uid` 的 JSON（缺 `uid` 拒绝，因为签名盐必需）；每账号持久化一个 UUID `sessionId` 作为 `x-atomcode-session-id`；凭据以 AES-256-GCM 加密落盘（AAD 为 `atomcode:<账号 id>`）。
+- **令牌续期**：过期前 5 分钟自动刷新（按账号单飞去重，避免并发刷新导致 refresh_token 轮换失效）；上游 400/401/403 判定会话失效并进入 15 分钟冷却；对话返回 401/403 时提示重新登录。
+- **版本号跟踪**：UA `atomcode/<ver>`、`X-AtomCode-Ver` 与签名盐三处共用同一版本号；从 `raw.atomgit.com/.../Cargo.toml` 的 `[workspace.package].version` 获取（12h TTL，失败后 5 分钟静默重试，永不阻塞对话），可用 `ATOMCODE_CLIENT_VERSION` 覆盖。
+- **模型暴露规则**：目录来自 `GET /models-v2?plan_type=`（按当前套餐档位），过滤空名、`plan_available === false` 与 `deprecated` 条目，key 清洗 `[^A-Za-z0-9._-] → _`，真实 `display_model_name` 存 `rawId`，统一暴露为 `atomcode/<key>`；模型条目带 `context_window` / `max_tokens` / `vision` / `reasoning_effort_levels`，网关按 `context_window` 做通用对话历史自动压缩；目录缓存 10 分钟（按账号、inflight 去重）并持久化到 `extra.models` / `extra.modelsAt`，未登录或拉取失败时回退内置兜底模型（`qwen3.8-27b`、`glm5.3-flash`）。
+- **额度与签到**：额度来自 `status-v2` 的 `codingplan_free` 与 `rate_limit_windows`（允许超 100%），账号卡片展示「额度」= 主窗口 `{remaining: call_limit - calls_used, total: call_limit}`，完整多窗口保留在 `account.usage`；「签到」即领取套餐：`planNeedsClaim(status)` 为 false 时直接记 `skipped` 不发请求，需要时按 Max→Pro→Lite 调用 `POST /claim-v2 {plan_type}` 幂等领取；手动签到支持单账号与全部账号，每日自动签到按北京时间到点后每账号最多一次，事件写入总览「平行渠道签到记录」。
+- **对话与签名**：请求体改写为真实模型 id 后只 `JSON.stringify` 一次，签名与发送共用同一 body 字符串；头含 `authorization`、`user-agent`、`accept-encoding: identity`、`X-AtomCode-Sig/Ts/Nonce/Alg/Ver` 与 `x-atomcode-session-id`；签名算法 `atomcode-signing-v1`（HKDF-SHA256 派生密钥，salt 含 uid/小时/token 哈希/版本哈希，canonical 逐行拼接版本/方法/路径/时间戳/nonce/body 哈希）；`base_url` 只信 `llm-api.atomgit.com` / `api-ai.gitcode.com` 白名单（禁止跳转），否则回退默认网关；流式/非流式响应经通用中继透传；`ATOMCODE_MASTER_KEY` 可覆盖内置签名主密钥。
+- **每日模型名校验**：已接入通用每日校验——每天首次对话刷新一次目录并核对模型名，对不上回 400 并给近似建议，目录为空不误判。
+- **设置项**：`rotate`（轮换）、`autoCheckin`（每日自动签到）、`checkinHour`（0–23，默认 9）、`keepaliveEnabled`（保活，默认关闭）、`keepaliveRefreshSec`（保活间隔，默认 1800）、`autoClaim`（签到自动领取套餐，默认开）。指定账号会自动停止轮换。
+- **状态目录**：`<CODEARTS2API_HOME>/atomcode`；凭据以 AES-256-GCM 加密存于 `accounts[].credsEnc`，主密钥在 `<dataDir>/secret.key`（可用 `ATOMCODE_SECRET_KEY` 指定）；模型目录与校验日期写在 state.json 的 `extra.models` / `extra.modelsAt` / `extra.lastModelCheckDay`。备份子结构 `atomcode`，导出的 `format` 为 `atomcode/accounts`。
+- **管理接口**（`/admin/api/atomcode`）：`GET /endpoint`、`GET /system`、`GET/PUT /settings`、`GET /accounts`、`POST /accounts/import`、`POST /login/start`、`GET /login/poll`、`POST /login/cancel`、`POST /accounts/:id/checkin`、`POST /checkin`、`GET /models`、`POST /models/refresh`、`POST /models/visibility`、`GET /export`、`POST /import`，以及通用账号操作（改名/启停/删除/刷新/测试/指定当前账号）。
 
 #### astudio2 概览
 
 - **登录**：手机号 + 短信验证码（先 `GET /login/geetest` 取风控参数），也支持导入已有凭据；
 - **账号池**：刷新状态、探活（`test`）、签到（`checkin` / `checkin-all`）、领奖（`redeem`）、
-  保活（`keepalive`）；
+  保活（`keepalive`）；签到先查北京时间当日积分流水（`points/details`）确认「每日登录」GRANT 是否已入账，
+  已入账则跳过领取动作并如实记录，未入账才 `init-app` + 关闭弹窗 + 下载/Beta 奖励，随后再查流水核对
+  到账积分（流水接口不可用时以余额差值兜底）；客户端版本号默认 3.7.1（旧默认 3.4.4 自动迁移）；
 - **模型目录**：从上游拉取后落盘，可逐个隐藏（`PATCH /models/<slug>`）；
 - **请求链路**：`server/gateway/select.ts` 选号 → `relay.ts` 转发 → `repair.ts` 修请求体 →
   `sse.ts` 翻译 + `usage.ts` 统计；失败时按 `engine.ts` 的降级策略换号重试；

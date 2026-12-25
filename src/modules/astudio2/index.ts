@@ -23,6 +23,7 @@ import type { AppConfig } from "./server/config.ts"
 import { createServices, type Services } from "./server/services.ts"
 import { exportAstudioBackup, importAstudioBackup } from "./server/backup.ts"
 import { resolvePort } from "../../config/env.ts"
+import { createDailyModelCheck } from "../parallel-kit/model-check.ts"
 import { localDayKey, randomId } from "./server/util.ts"
 import type { StoredApiKey } from "./server/store/schema.ts"
 import { AstronError } from "./server/astron/types.ts"
@@ -143,6 +144,20 @@ export async function createAstudio2(options: Astudio2Options): Promise<Astudio2
     `[astudio2] 已启用（数据目录 ${services.config.dataDir}，账号 ${services.store.accounts.length} 个，模型 ${services.catalog.models.length} 个）`,
   )
 
+  /**
+   * 每日模型名校验：每天首次对话时刷新一次上游模型目录并记住当日已校验；
+   * 模型名对不上目录（含别名/显示名解析）时直接回 400，避免悄悄回退或上游报错。
+   */
+  const modelCheck = createDailyModelCheck({
+    bare: (requested) => (requested.startsWith(ASTUDIO2_PREFIX) ? requested.slice(ASTUDIO2_PREFIX.length) : requested),
+    names: () => services.catalog.models.map((model) => model.slug),
+    refresh: () => services.catalog.refresh(),
+    fetchedAt: () => services.catalog.current.fetchedAt,
+    lastCheckDay: () => services.store.scheduler.lastModelCheckDay,
+    setCheckDay: (day) => services.store.setScheduler({ lastModelCheckDay: day }),
+    matches: (bare) => services.catalog.resolve(bare) !== undefined,
+  })
+
   async function handleChat(call: ChatCallOptions): Promise<boolean> {
     const raw = call.body
     const model = typeof raw?.model === "string" ? raw.model.trim() : ""
@@ -151,6 +166,10 @@ export async function createAstudio2(options: Astudio2Options): Promise<Astudio2
     const upstreamName = model.slice(ASTUDIO2_PREFIX.length)
     if (upstreamName === "") {
       fail(call.res, 400, "模型名不完整：astudio2/ 后缺少模型名")
+      return true
+    }
+    if (await modelCheck.rejectMismatch(call.res, model)) {
+      logger?.warn?.(`[astudio2] 模型名与上游目录不一致：${model}`)
       return true
     }
     const upstream = services.catalog.resolve(upstreamName)?.slug ?? upstreamName

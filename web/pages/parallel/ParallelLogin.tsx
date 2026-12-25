@@ -5,6 +5,11 @@ import { createParallelApi, type ParallelLoginState } from "../../api/parallel"
 import type { ParallelChannelUi } from "./channels"
 import styles from "./ParallelPanel.module.less"
 
+/** 多方式登录（`login: "multi"`）的三种入口。 */
+type MultiMode = "password" | "sms" | "key"
+
+const SMS_COOLDOWN_S = 60
+
 interface Props {
   open: boolean
   channel: ParallelChannelUi
@@ -38,6 +43,11 @@ function autoLabel(channel: ParallelChannelUi): string {
   if (channel.login === "device") return "设备码登录"
   if (channel.login === "browser") return "网页登录"
   if (channel.login === "local") return "本机导入"
+  if (channel.login === "credentials") return "账号密码登录"
+  if (channel.login === "multi") return "多方式登录"
+  if (channel.login === "paste") return "网页授权登录"
+  if (channel.login === "inkstone") return "API Key / 官方登录页 / 粘贴"
+  if (channel.login === "token") return "网页登录 / JWT 令牌"
   return "自动登录"
 }
 
@@ -46,9 +56,25 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
   const [tab, setTab] = useState<"auto" | "manual">("auto")
   const [state, setState] = useState<ParallelLoginState | null>(null)
   const [startUrl, setStartUrl] = useState("")
+  const [loginAccount, setLoginAccount] = useState("")
+  const [loginPassword, setLoginPassword] = useState("")
+  const [remember, setRemember] = useState(true)
   const [manual, setManual] = useState("")
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
+  // 多方式登录（SCNet）：密码 / 短信 / API Key
+  const [mode, setMode] = useState<MultiMode>("password")
+  // 书生·端砚登录：key=API Key，oauth=官方登录页（内含手机验证码 / 账号密码 / 扫码）
+  const [inkMode, setInkMode] = useState<"key" | "oauth">("key")
+  const [smsPhone, setSmsPhone] = useState("")
+  const [smsCode, setSmsCode] = useState("")
+  const [smsId, setSmsId] = useState("")
+  const [cooldown, setCooldown] = useState(0)
+  const [apiKey, setApiKey] = useState("")
+  // 授权码粘贴登录（PhanthyWork）：粘贴回跳网址或 code#state
+  const [pasteCode, setPasteCode] = useState("")
+  const [pasteName, setPasteName] = useState("")
+  const fileRef = useRef<HTMLInputElement | null>(null)
   const doneRef = useRef(false)
   const autoRef = useRef(false)
 
@@ -61,11 +87,26 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
       setBusy("")
       setManual("")
       setStartUrl("")
+      setLoginAccount("")
+      setLoginPassword("")
+      setRemember(true)
       setTab("auto")
+      setMode("password")
+      setInkMode("key")
+      setSmsPhone("")
+      setSmsCode("")
+      setCooldown(0)
+      setApiKey("")
+      setPasteCode("")
+      setPasteName("")
       return
     }
-    // oauth / browser 打开弹窗即自动发起；device 需要先填门户地址，local 需要点击按钮。
-    if (tab === "auto" && !autoRef.current && (channel.login === "oauth" || channel.login === "browser")) {
+    // oauth / browser / paste 打开弹窗即自动发起；device 需要先填门户地址，local 需要点击按钮。
+    if (
+      tab === "auto" &&
+      !autoRef.current &&
+      (channel.login === "oauth" || channel.login === "browser" || channel.login === "paste")
+    ) {
       autoRef.current = true
       void startAuto()
     }
@@ -124,8 +165,202 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
     }
   }
 
+  const startCredentials = async () => {
+    if (loginAccount.trim() === "" || loginPassword === "") {
+      setError("请填写账号和密码")
+      return
+    }
+    setBusy("start")
+    setError("")
+    try {
+      const next = await api.loginStart({ account: loginAccount.trim(), password: loginPassword, remember })
+      if (next.status === "done") {
+        setState({ ...next, status: "done" })
+        onDone()
+      } else {
+        setState({ ...next, status: "error" })
+        setError(typeof next.error === "string" ? next.error : "登录失败")
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  /** 授权码粘贴登录（PhanthyWork）：把完成页地址或 code#state 提交换票。 */
+  const submitPaste = async () => {
+    if (pasteCode.trim() === "") {
+      setError("请粘贴完成页地址或登录代码")
+      return
+    }
+    setBusy("paste")
+    setError("")
+    try {
+      const next = await api.loginChoice({ code: pasteCode.trim(), name: pasteName.trim() })
+      if (next.status === "done") {
+        setState({ ...next, status: "done" })
+        onDone()
+      } else {
+        setError(typeof next.error === "string" ? next.error : "登录失败")
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  /** JWT 令牌登录（Codar）：粘贴 JWT 并校验身份。 */
+  const submitToken = async () => {
+    if (pasteCode.trim() === "") {
+      setError("请粘贴 Codar JWT 令牌（eyJ 开头）")
+      return
+    }
+    setBusy("token")
+    setError("")
+    try {
+      const next = await api.loginStart({ token: pasteCode.trim(), name: pasteName.trim() })
+      if (next.status === "done") {
+        setState({ ...next, status: "done" })
+        onDone()
+      } else {
+        setError(typeof next.error === "string" ? next.error : "登录失败")
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
   useEffect(() => {
-    if (!open) return
+    if (cooldown <= 0) return
+    const timer = setTimeout(() => setCooldown((prev) => prev - 1), 1000)
+    return () => clearTimeout(timer)
+  }, [cooldown])
+
+  /** 多方式登录（SCNet）：发送短信验证码。 */
+  const sendSms = async () => {
+    if (!/^\d{11}$/.test(smsPhone.trim())) {
+      setError("请填写 11 位手机号")
+      return
+    }
+    setBusy("sms-send")
+    setError("")
+    try {
+      const next = await api.loginSmsSend({ phone: smsPhone.trim() })
+      setSmsId(next.smsId)
+      setCooldown(SMS_COOLDOWN_S)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  /** 多方式登录（SCNet）：短信验证码校验。 */
+  const verifySms = async () => {
+    if (smsCode.trim() === "") {
+      setError("请填写短信验证码")
+      return
+    }
+    setBusy("sms-verify")
+    setError("")
+    try {
+      const next = await api.loginSmsVerify({ smsId, phone: smsPhone.trim(), code: smsCode.trim() })
+      if (next.status === "done") {
+        setState({ ...next, status: "done" })
+        onDone()
+      } else {
+        setError(typeof next.error === "string" ? next.error : "登录失败")
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  /** 多方式登录（SCNet）：API Key 登录（先探活再落库）。 */
+  const submitKey = async () => {
+    if (apiKey.trim() === "") {
+      setError("请填写 sk- 开头的 API Key")
+      return
+    }
+    setBusy("key")
+    setError("")
+    try {
+      const next = await api.loginStart({ kind: "key", apiKey: apiKey.trim() })
+      if (next.status === "done") {
+        setState({ ...next, status: "done" })
+        onDone()
+      } else {
+        setError(typeof next.error === "string" ? next.error : "登录失败")
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  /** 多方式登录（SCNet）：密码登录（后端 RSA 加密提交）。 */
+  const submitPassword = async () => {
+    if (loginAccount.trim() === "" || loginPassword === "") {
+      setError("请填写账号和密码")
+      return
+    }
+    setBusy("password")
+    setError("")
+    try {
+      const next = await api.loginStart({
+        kind: "password",
+        username: loginAccount.trim(),
+        password: loginPassword,
+        remember,
+      })
+      if (next.status === "done") {
+        setState({ ...next, status: "done" })
+        onDone()
+      } else {
+        setError(typeof next.error === "string" ? next.error : "登录失败")
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  /** 多方式登录（SCNet）：从文件读取凭据文本逐个导入。 */
+  const importFiles = async (files: FileList | null) => {
+    if (files === null || files.length === 0) return
+    setBusy("file")
+    setError("")
+    const errors: string[] = []
+    let imported = 0
+    for (const file of Array.from(files)) {
+      try {
+        const text = await file.text()
+        const result = await api.importAccount({ raw: text, fileName: file.name, remember })
+        imported += Number(result.imported ?? 0)
+        if (Array.isArray(result.errors) && result.errors.length > 0) errors.push(...result.errors)
+      } catch (err: unknown) {
+        errors.push(`${file.name}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    setBusy("")
+    if (imported > 0) {
+      if (errors.length > 0) setError(`已导入 ${imported} 个账号；部分失败：${errors.join("；")}`)
+      onDone()
+      return
+    }
+    setError(errors.length > 0 ? errors.join("；") : "没有可导入的凭据")
+  }
+
+  useEffect(() => {
+    if (!open || channel.login === "paste") return
     const status = state?.status
     if (status !== "waiting" && status !== "choosing") return
     const timer = setInterval(async () => {
@@ -141,9 +376,7 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
           code: typeof next.code === "string" && next.code !== "" ? next.code : prev?.code,
           browser: typeof next.browser === "string" && next.browser !== "" ? next.browser : prev?.browser,
           choices:
-            next.status === "choosing"
-              ? (Array.isArray(next.choices) ? next.choices : prev?.choices)
-              : undefined,
+            next.status === "choosing" ? (Array.isArray(next.choices) ? next.choices : prev?.choices) : undefined,
         }))
         if (next.status === "done") {
           doneRef.current = true
@@ -177,9 +410,89 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
     }
   }
 
+  /** 书生·端砚：API Key 登录。 */
+  const submitInkKey = async () => {
+    if (apiKey.trim() === "") {
+      setError("请填写 sk- 开头的 API Key")
+      return
+    }
+    setBusy("key")
+    setError("")
+    try {
+      const next = await api.loginStart({ kind: "key", apiKey: apiKey.trim(), name: pasteName.trim() })
+      if (next.status === "done") {
+        setState({ ...next, status: "done" })
+        onDone()
+      } else {
+        setError(typeof next.error === "string" ? next.error : "登录失败")
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
+  /** 书生·端砚：官方登录页 code 换票。 */
+  const submitInkCode = async () => {
+    if (pasteCode.trim() === "") {
+      setError("请粘贴登录完成页地址或 code")
+      return
+    }
+    setBusy("paste")
+    setError("")
+    try {
+      const next = await api.loginChoice({ code: pasteCode.trim(), name: pasteName.trim() })
+      if (next.status === "done") {
+        setState({ ...next, status: "done" })
+        onDone()
+      } else {
+        setError(typeof next.error === "string" ? next.error : "登录失败")
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
+  /** 书生·端砚：打开官方登录页（服务端拉起独立浏览器，CDP 自动捕获 ?code= 回调）。 */
+  const openInkLogin = async () => {
+    setBusy("start")
+    setError("")
+    try {
+      const next = await api.loginStart({ kind: "oauth" })
+      setState({ ...next, status: typeof next.status === "string" ? next.status : "waiting" })
+      // 服务端已拉起浏览器窗口时不再 window.open（桌面版 WebView2 会拦截）。
+      if (!next.browser && typeof next.url === "string" && next.url !== "") {
+        window.open(next.url, "_blank", "noopener,noreferrer")
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
   const submitManual = async () => {
     if (manual.trim() === "") {
-      setError("请填写凭据 JSON")
+      setError("请填写凭据内容")
+      return
+    }
+    setBusy("manual")
+    setError("")
+    // multi（SCNet）/ paste（PhanthyWork）/ token（Codar）接受纯文本，由后端识别凭据类型。
+    if (
+      channel.login === "multi" ||
+      channel.login === "paste" ||
+      channel.login === "inkstone" ||
+      channel.login === "token"
+    ) {
+      try {
+        await api.importAccount({ raw: manual.trim(), fileName: "手动粘贴", remember })
+        onDone()
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy("")
+      }
       return
     }
     let parsed: unknown
@@ -187,14 +500,14 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
       parsed = JSON.parse(manual.trim())
     } catch {
       setError("凭据不是有效的 JSON")
+      setBusy("")
       return
     }
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
       setError("凭据必须是 JSON 对象")
+      setBusy("")
       return
     }
-    setBusy("manual")
-    setError("")
     try {
       await api.importAccount(parsed as Record<string, any>)
       onDone()
@@ -263,10 +576,421 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
 
             {channel.login === "device" ? (
               <div className={styles.toolbar}>
-                <button type="button" className="c2a-btn" disabled={busy === "start"} onClick={() => void startDevice()}>
+                <button
+                  type="button"
+                  className="c2a-btn"
+                  disabled={busy === "start"}
+                  onClick={() => void startDevice()}
+                >
                   {busy === "start" ? "发起中…" : "发起设备码登录"}
                 </button>
               </div>
+            ) : null}
+
+            {channel.login === "credentials" ? (
+              <>
+                <label className={styles.field}>
+                  {channel.slug === "teleagent" ? "账户" : "账号（手机号）"}
+                  <input
+                    type="text"
+                    value={loginAccount}
+                    placeholder={channel.slug === "teleagent" ? "TeleAgent 账户" : "TeleAgent 手机号"}
+                    autoComplete="username"
+                    onChange={(event) => setLoginAccount(event.target.value)}
+                  />
+                </label>
+                <label className={styles.field}>
+                  密码
+                  <input
+                    type="password"
+                    value={loginPassword}
+                    placeholder="登录密码"
+                    autoComplete="current-password"
+                    onChange={(event) => setLoginPassword(event.target.value)}
+                  />
+                </label>
+                <label className={styles.switchRow}>
+                  <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
+                  记住密码（会话失效时自动重登）
+                </label>
+                <div className={styles.toolbar}>
+                  <button
+                    type="button"
+                    className="c2a-btn"
+                    disabled={busy === "start"}
+                    onClick={() => void startCredentials()}
+                  >
+                    {busy === "start" ? "登录中（自动过滑块，约数秒）…" : "登录"}
+                  </button>
+                </div>
+              </>
+            ) : null}
+
+            {channel.login === "multi" ? (
+              <>
+                <nav className={styles.tabs}>
+                  <button
+                    type="button"
+                    className={mode === "password" ? styles.on : undefined}
+                    onClick={() => setMode("password")}
+                  >
+                    账号密码
+                  </button>
+                  <button
+                    type="button"
+                    className={mode === "sms" ? styles.on : undefined}
+                    onClick={() => setMode("sms")}
+                  >
+                    手机验证码
+                  </button>
+                  <button
+                    type="button"
+                    className={mode === "key" ? styles.on : undefined}
+                    onClick={() => setMode("key")}
+                  >
+                    API Key
+                  </button>
+                </nav>
+
+                {mode === "password" ? (
+                  <>
+                    <label className={styles.field}>
+                      账号
+                      <input
+                        type="text"
+                        value={loginAccount}
+                        placeholder="SCNet 用户名或手机号"
+                        autoComplete="username"
+                        onChange={(event) => setLoginAccount(event.target.value)}
+                      />
+                    </label>
+                    <label className={styles.field}>
+                      密码
+                      <input
+                        type="password"
+                        value={loginPassword}
+                        placeholder="密码（≤53 字节，RSA-512 加密提交）"
+                        autoComplete="current-password"
+                        onChange={(event) => setLoginPassword(event.target.value)}
+                      />
+                    </label>
+                    <label className={styles.switchRow}>
+                      <input
+                        type="checkbox"
+                        checked={remember}
+                        onChange={(event) => setRemember(event.target.checked)}
+                      />
+                      记住密码（会话失效时自动重登）
+                    </label>
+                    <div className={styles.toolbar}>
+                      <button
+                        type="button"
+                        className="c2a-btn"
+                        disabled={busy === "password"}
+                        onClick={() => void submitPassword()}
+                      >
+                        {busy === "password" ? "登录中（同步账号信息，约数秒）…" : "登录"}
+                      </button>
+                    </div>
+                  </>
+                ) : null}
+
+                {mode === "sms" ? (
+                  <>
+                    <label className={styles.field}>
+                      手机号
+                      <input
+                        type="tel"
+                        value={smsPhone}
+                        placeholder="11 位中国大陆手机号（账号绑定手机）"
+                        autoComplete="tel"
+                        onChange={(event) => setSmsPhone(event.target.value)}
+                      />
+                    </label>
+                    <div className={styles.toolbar}>
+                      <button
+                        type="button"
+                        className="c2a-btn c2a-btn--ghost"
+                        disabled={busy === "sms-send" || cooldown > 0}
+                        onClick={() => void sendSms()}
+                      >
+                        {busy === "sms-send" ? "发送中…" : cooldown > 0 ? `${cooldown}s 后重发` : "发送验证码"}
+                      </button>
+                    </div>
+                    <label className={styles.field}>
+                      验证码
+                      <input
+                        type="text"
+                        value={smsCode}
+                        placeholder="短信中的验证码"
+                        autoComplete="one-time-code"
+                        onChange={(event) => setSmsCode(event.target.value)}
+                      />
+                    </label>
+                    <div className={styles.toolbar}>
+                      <button
+                        type="button"
+                        className="c2a-btn"
+                        disabled={busy === "sms-verify" || smsId === ""}
+                        onClick={() => void verifySms()}
+                      >
+                        {busy === "sms-verify" ? "校验中…" : "登录"}
+                      </button>
+                    </div>
+                    {smsId === "" ? <p className={styles.hint}>先发送验证码；验证码 10 分钟内有效。</p> : null}
+                  </>
+                ) : null}
+
+                {mode === "key" ? (
+                  <>
+                    <label className={styles.field}>
+                      API Key
+                      <input
+                        type="password"
+                        value={apiKey}
+                        placeholder="sk-…"
+                        autoComplete="off"
+                        onChange={(event) => setApiKey(event.target.value)}
+                      />
+                    </label>
+                    <div className={styles.toolbar}>
+                      <button
+                        type="button"
+                        className="c2a-btn"
+                        disabled={busy === "key"}
+                        onClick={() => void submitKey()}
+                      >
+                        {busy === "key" ? "校验中…" : "用 API Key 登录"}
+                      </button>
+                    </div>
+                    <p className={styles.hint}>
+                      API Key 账号仅支持对话与模型目录，没有管理面会话（额度与签到请在超算互联网控制台操作）。
+                    </p>
+                  </>
+                ) : null}
+
+                <div className={styles.toolbar}>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept=".json,.txt,.yaml,.yml,application/json,text/plain"
+                    multiple
+                    hidden
+                    onChange={(event) => void importFiles(event.target.files)}
+                  />
+                  <button
+                    type="button"
+                    className="c2a-btn c2a-btn--ghost"
+                    disabled={busy === "file"}
+                    onClick={() => fileRef.current?.click()}
+                  >
+                    {busy === "file" ? "导入中…" : "从文件导入凭据"}
+                  </button>
+                </div>
+                <p className={styles.hint}>
+                  支持导出文件 / 纯文本：sk- 开头 API Key、`token: eyJ…` 登录令牌、两行「账号 /
+                  密码」。桌面端加密会话文件不可导入。
+                </p>
+              </>
+            ) : null}
+
+            {channel.login === "inkstone" ? (
+              <>
+                <nav className={styles.tabs}>
+                  <button
+                    type="button"
+                    className={inkMode === "key" ? styles.on : undefined}
+                    onClick={() => setInkMode("key")}
+                  >
+                    API Key
+                  </button>
+                  <button
+                    type="button"
+                    className={inkMode === "oauth" ? styles.on : undefined}
+                    onClick={() => setInkMode("oauth")}
+                  >
+                    官方登录页
+                  </button>
+                </nav>
+                {inkMode === "key" ? (
+                  <>
+                    <label className={styles.field}>
+                      API Key（sk-…）
+                      <input
+                        type="password"
+                        value={apiKey}
+                        placeholder="sk-…"
+                        autoComplete="off"
+                        onChange={(event) => setApiKey(event.target.value)}
+                      />
+                    </label>
+                    <div className={styles.toolbar}>
+                      <button
+                        type="button"
+                        className="c2a-btn"
+                        disabled={busy === "key"}
+                        onClick={() => void submitInkKey()}
+                      >
+                        {busy === "key" ? "校验中…" : "用 API Key 登录"}
+                      </button>
+                    </div>
+                    <p className={styles.hint}>
+                      仅 API Key 账号支持对话与模型目录，没有管理面会话（墨点额度与每月免费墨点在控制台操作）。
+                    </p>
+                  </>
+                ) : null}
+                {inkMode === "oauth" ? (
+                  <>
+                    <div className={styles.toolbar}>
+                      <button
+                        type="button"
+                        className="c2a-btn c2a-btn--ghost"
+                        disabled={busy === "start"}
+                        onClick={() => void openInkLogin()}
+                      >
+                        {busy === "start" ? "发起中…" : active ? "重新打开官方登录页" : "打开官方登录页"}
+                      </button>
+                    </div>
+                    <label className={styles.field}>
+                      登录完成页地址或 code（可选：自动捕获失败时手动粘贴）
+                      <textarea
+                        value={pasteCode}
+                        rows={3}
+                        placeholder="https://discovery.intern-ai.org.cn/api/...?...&code=…"
+                        onChange={(event) => setPasteCode(event.target.value)}
+                      />
+                    </label>
+                    <label className={styles.field}>
+                      账号备注名（可选）
+                      <input
+                        value={pasteName}
+                        placeholder="例如：工作号 / 个人号"
+                        onChange={(event) => setPasteName(event.target.value)}
+                      />
+                    </label>
+                    <p className={styles.hint}>
+                      点击「打开官方登录页」后，服务端会拉起一个独立临时 profile
+                      的浏览器窗口（不影响日常浏览器）；在该窗口完成登录（手机验证码 / 账号密码 /
+                      扫码均可，页面自带人机验证）后，服务端会自动从地址栏捕获 ?code= 并换取 uaa-token
+                      保存账号，弹窗自动关闭。若自动捕获失败，可把停在 JSON 文本页的整条地址粘贴到上方手动提交。
+                    </p>
+                    <div className={styles.toolbar}>
+                      <button
+                        type="button"
+                        className="c2a-btn"
+                        disabled={busy === "paste"}
+                        onClick={() => void submitInkCode()}
+                      >
+                        {busy === "paste" ? "登录中（换取 uaa-token，约数秒）…" : "完成登录"}
+                      </button>
+                    </div>
+                  </>
+                ) : null}
+                <div className={styles.toolbar}>
+                  <button type="button" className="c2a-btn c2a-btn--ghost" onClick={() => setTab("manual")}>
+                    粘贴 uaa-token / Cookie / 账号 JSON
+                  </button>
+                </div>
+              </>
+            ) : null}
+
+            {channel.login === "token" ? (
+              <>
+                <label className={styles.field}>
+                  Codar JWT 令牌
+                  <textarea
+                    value={pasteCode}
+                    rows={4}
+                    placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9…"
+                    onChange={(event) => setPasteCode(event.target.value)}
+                  />
+                </label>
+                <label className={styles.field}>
+                  账号备注名（可选，多账号时便于区分）
+                  <input
+                    value={pasteName}
+                    placeholder="例如：工作号 / 个人号"
+                    onChange={(event) => setPasteName(event.target.value)}
+                  />
+                </label>
+                <div className={styles.toolbar}>
+                  <button
+                    type="button"
+                    className="c2a-btn"
+                    disabled={busy === "start"}
+                    onClick={() => void startAuto()}
+                  >
+                    {busy === "start" ? "启动浏览器中…" : active ? "重新打开登录页" : "网页登录（打开浏览器）"}
+                  </button>
+                  <button
+                    type="button"
+                    className="c2a-btn"
+                    disabled={busy === "token"}
+                    onClick={() => void submitToken()}
+                  >
+                    {busy === "token" ? "校验中（/api/user/self）…" : "用 JWT 令牌登录"}
+                  </button>
+                  <button
+                    type="button"
+                    className="c2a-btn c2a-btn--ghost"
+                    disabled={busy === "local"}
+                    onClick={() => void startLocal()}
+                  >
+                    {busy === "local" ? "读取中…" : "从本机 Codar 客户端导入"}
+                  </button>
+                </div>
+                <p className={styles.hint}>
+                  「网页登录」会拉起独立浏览器窗口打开 Codar 网页端（支持微信扫码 / 手机号登录），登录后自动抓取
+                  JWT 并保存账号；令牌也可手动粘贴，或从本机 Codar 客户端的 ~/.codar/config.json
+                  （provider_profiles[].speedai.token）导入全部令牌。每次登录会新增或更新对应账号。
+                </p>
+              </>
+            ) : null}
+
+            {channel.login === "paste" ? (
+              <>
+                <div className={styles.toolbar}>
+                  <button
+                    type="button"
+                    className="c2a-btn c2a-btn--ghost"
+                    disabled={busy === "start"}
+                    onClick={() => void startAuto()}
+                  >
+                    {busy === "start" ? "发起中…" : "重新打开授权页"}
+                  </button>
+                </div>
+                <label className={styles.field}>
+                  完成页地址或登录代码（code#state）
+                  <textarea
+                    value={pasteCode}
+                    rows={3}
+                    placeholder="https://code.phanthy.com/oauth/code/success?code=… 或 code#state"
+                    onChange={(event) => setPasteCode(event.target.value)}
+                  />
+                </label>
+                <label className={styles.field}>
+                  账号备注名（可选，多账号时便于区分）
+                  <input
+                    value={pasteName}
+                    placeholder="例如：工作号 / 个人号"
+                    onChange={(event) => setPasteName(event.target.value)}
+                  />
+                </label>
+                <p className={styles.hint}>
+                  每次点击「重新打开授权页」都会用独立临时 profile 新开浏览器窗口（不复用日常浏览器登录态），
+                  因此可以在同一个管理页连续登录多个不同账号；旧窗口里的授权码仍可用，按内容里的 state 自动匹配。
+                </p>
+                <div className={styles.toolbar}>
+                  <button
+                    type="button"
+                    className="c2a-btn"
+                    disabled={busy === "paste"}
+                    onClick={() => void submitPaste()}
+                  >
+                    {busy === "paste" ? "登录中（换票与注册设备，约数秒）…" : "完成登录"}
+                  </button>
+                </div>
+              </>
             ) : null}
 
             {channel.login === "oauth" || channel.login === "browser" ? (
@@ -277,7 +1001,7 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
               </div>
             ) : null}
 
-            {channel.login !== "local" && state !== null ? (
+            {channel.login !== "local" && channel.login !== "multi" && state !== null ? (
               <div className={styles.loginBox}>
                 <div>
                   当前状态：<span className={badgeClass}>{labelOf(status)}</span>
@@ -322,7 +1046,11 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
               <p className={styles.hint}>{state.error}</p>
             ) : null}
 
-            {active ? (
+            {channel.login === "paste" ? (
+              <p className={styles.hint}>
+                在授权页完成登录后，复制完成页地址或登录代码粘贴到上方并提交；完成后会自动刷新账号列表。
+              </p>
+            ) : active ? (
               <p className={styles.hint}>保持弹窗打开，服务会轮询登录状态；完成后自动关闭并刷新账号列表。</p>
             ) : (
               <p className={styles.hint}>每次登录会新增或更新对应账号；再次打开本弹窗可继续添加其它账号。</p>
@@ -331,7 +1059,7 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
         ) : (
           <div className={styles.form}>
             <label className={styles.field}>
-              凭据 JSON
+              {channel.login === "multi" || channel.login === "token" ? "凭据内容（JSON 或纯文本）" : "凭据 JSON"}
               <textarea
                 value={manual}
                 rows={6}
@@ -341,7 +1069,12 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
             </label>
             <p className={styles.hint}>示例：{channel.manualHint}</p>
             <div className={styles.toolbar}>
-              <button type="button" className="c2a-btn" disabled={busy === "manual"} onClick={() => void submitManual()}>
+              <button
+                type="button"
+                className="c2a-btn"
+                disabled={busy === "manual"}
+                onClick={() => void submitManual()}
+              >
                 {busy === "manual" ? "导入中…" : "导入凭据"}
               </button>
             </div>

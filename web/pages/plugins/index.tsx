@@ -72,52 +72,55 @@ export default function PluginsPage() {
   }, [])
 
   /** 全量刷新：市场目录 + 已安装 + 源状态。 */
-  const loadAll = useCallback(async (force: boolean) => {
-    setBusy(true)
-    try {
-      const [catalog, installed, sourceInfo, proxyView] = await Promise.all([
-        force ? pluginMarketApi.refresh() : pluginMarketApi.catalog(),
-        pluginMarketApi.installed(),
-        pluginMarketApi.sources(),
-        // 代理视图只用于页头提示，取不到不影响主体（老版本后端/权限异常）。
-        pluginMarketApi.proxy().catch(() => null as ProxyView | null),
-      ])
-      applyCatalog(catalog)
-      setPlugins(installed.plugins)
-      setPnpm(sourceInfo.pnpm)
-      setPnpmReady(true)
-      setProxyEffective(proxyView?.effective ?? "")
-      setError("")
-      if (force) {
-        // 手动刷新：无论成败都给出明确反馈，替换掉之前的任何提示。
-        noticeIsCache.current = false
-        setNotice(
-          catalog.errors.length === 0
-            ? `已刷新 ${catalog.sources.filter((item) => item.enabled).length} 个索引源，共 ${catalog.items.length} 个插件`
-            : catalog.items.length > 0
-              ? `刷新未完成：${catalog.errors.length} 个源拉取失败，正在显示 ${when(catalog.cachedAt)} 的缓存`
-              : `刷新失败：${catalog.errors.length} 个源全部拉取失败，且没有可用缓存`,
-        )
-      } else if (catalog.errors.length > 0) {
-        // 后台静默刷新也失败：界面保留缓存，提示来路，避免「空白 + 无解释」。
-        noticeIsCache.current = true
-        setNotice(
-          catalog.items.length > 0
-            ? `部分源拉取失败，正在显示 ${when(catalog.cachedAt)} 的缓存`
-            : `索引源拉取失败，且暂无可用缓存`,
-        )
-      } else if (noticeIsCache.current) {
-        // 后台刷新恢复成功：把之前的「正在显示缓存」提示清掉，避免残留误导。
-        noticeIsCache.current = false
-        setNotice("")
+  const loadAll = useCallback(
+    async (force: boolean) => {
+      setBusy(true)
+      try {
+        const [catalog, installed, sourceInfo, proxyView] = await Promise.all([
+          force ? pluginMarketApi.refresh() : pluginMarketApi.catalog(),
+          pluginMarketApi.installed(),
+          pluginMarketApi.sources(),
+          // 代理视图只用于页头提示，取不到不影响主体（老版本后端/权限异常）。
+          pluginMarketApi.proxy().catch(() => null as ProxyView | null),
+        ])
+        applyCatalog(catalog)
+        setPlugins(installed.plugins)
+        setPnpm(sourceInfo.pnpm)
+        setPnpmReady(true)
+        setProxyEffective(proxyView?.effective ?? "")
+        setError("")
+        if (force) {
+          // 手动刷新：无论成败都给出明确反馈，替换掉之前的任何提示。
+          noticeIsCache.current = false
+          setNotice(
+            catalog.errors.length === 0
+              ? `已刷新 ${catalog.sources.filter((item) => item.enabled).length} 个索引源，共 ${catalog.items.length} 个插件`
+              : catalog.items.length > 0
+                ? `刷新未完成：${catalog.errors.length} 个源拉取失败，正在显示 ${when(catalog.cachedAt)} 的缓存`
+                : `刷新失败：${catalog.errors.length} 个源全部拉取失败，且没有可用缓存`,
+          )
+        } else if (catalog.errors.length > 0) {
+          // 后台静默刷新也失败：界面保留缓存，提示来路，避免「空白 + 无解释」。
+          noticeIsCache.current = true
+          setNotice(
+            catalog.items.length > 0
+              ? `部分源拉取失败，正在显示 ${when(catalog.cachedAt)} 的缓存`
+              : `索引源拉取失败，且暂无可用缓存`,
+          )
+        } else if (noticeIsCache.current) {
+          // 后台刷新恢复成功：把之前的「正在显示缓存」提示清掉，避免残留误导。
+          noticeIsCache.current = false
+          setNotice("")
+        }
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy(false)
+        setLoading(false)
       }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-      setLoading(false)
-    }
-  }, [applyCatalog])
+    },
+    [applyCatalog],
+  )
 
   /**
    * 首屏策略：先渲染缓存（立即出现上次成功的结果，不等待网络），再后台静默

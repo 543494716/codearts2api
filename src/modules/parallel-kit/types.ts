@@ -13,6 +13,8 @@ export interface ParallelService {
   saveSettings(patch: any): any
   /** 测试代理连通性（仅支持代理设置的渠道实现）。 */
   testProxy?(body: any): Promise<any> | any
+  /** 测试上游/桥接连接（Agent2API 等外接服务渠道实现）。 */
+  testConnection?(body: any): Promise<any> | any
   accounts(): Promise<any[]> | any[]
   /** 当前生效的指定账号 id（关闭轮换时：指定账号或第一个启用账号；轮换开启时为空）。 */
   selectedAccountId?(): string
@@ -33,6 +35,10 @@ export interface ParallelService {
   loginPoll?(): Promise<any> | any
   loginChoice?(body: any): Promise<any> | any
   loginCancel?(): any
+  /** 发送短信验证码（多方式登录渠道实现；返回 pendingId 供 verify 复用会话快照）。 */
+  loginSmsSend?(body: any): Promise<any> | any
+  /** 校验短信验证码并完成登录。 */
+  loginSmsVerify?(body: any): Promise<any> | any
   exportBundle(): unknown
   importBundle(raw: unknown, mode: ImportMode): unknown
   listModelsOpenAi(): any[]
@@ -45,6 +51,10 @@ export interface ParallelChannel {
   displayName: string
   router: Router
   handleChat(res: ServerResponse, body: any, model: string, signal?: AbortSignal): Promise<void>
+  /** 模型名是否命中本渠道（默认按 `prefix/` 判断，支持别名的渠道可实现）。 */
+  matchesModel?(model: string): boolean
+  /** 渠道是否已自行压缩对话历史（true 时网关跳过通用 OpenAI 层压缩）。 */
+  compactsHistory?: boolean
   listModels(): any[]
   exportBundle(): unknown
   importBundle(raw: unknown, mode: ImportMode): unknown

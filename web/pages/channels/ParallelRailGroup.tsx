@@ -91,7 +91,7 @@ export function ParallelRailGroup({ channel }: { channel: string }) {
         const group =
           rail.querySelector<HTMLElement>('[data-c2a-astudio2="group"]') ??
           rail.querySelector<HTMLElement>('[data-c2a-lingxi="group"]') ??
-          rail.querySelector<HTMLElement>('[data-c2a-parallel-group]')
+          rail.querySelector<HTMLElement>("[data-c2a-parallel-group]")
         if (group !== null) {
           group.appendChild(row)
         } else {

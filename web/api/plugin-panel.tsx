@@ -71,18 +71,20 @@ export interface LoadedPanel {
 function createLocaleStub() {
   const dictionaries = new Map<string, Record<string, string>>()
   const read = (ns: string) => dictionaries.get(ns) ?? {}
-  const translate = (ns: string) => (key: string, ...args: unknown[]): string => {
-    const raw = read(ns)[key] ?? key
-    if (args.length === 0) return raw
-    return String(raw).replace(/\{(\d+|[A-Za-z_$][\w$]*)\}/g, (match, token: string) => {
-      if (/^\d+$/.test(token)) return String(args[Number(token)] ?? match)
-      const first = args[0]
-      if (first !== null && typeof first === "object" && token in first) {
-        return String((first as Record<string, unknown>)[token] ?? match)
-      }
-      return match
-    })
-  }
+  const translate =
+    (ns: string) =>
+    (key: string, ...args: unknown[]): string => {
+      const raw = read(ns)[key] ?? key
+      if (args.length === 0) return raw
+      return String(raw).replace(/\{(\d+|[A-Za-z_$][\w$]*)\}/g, (match, token: string) => {
+        if (/^\d+$/.test(token)) return String(args[Number(token)] ?? match)
+        const first = args[0]
+        if (first !== null && typeof first === "object" && token in first) {
+          return String((first as Record<string, unknown>)[token] ?? match)
+        }
+        return match
+      })
+    }
   return {
     locale: "zh",
     getLocale: () => ({ active: "zh" }),

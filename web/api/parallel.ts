@@ -8,6 +8,8 @@ export interface ParallelAccount {
   lastCheckedAt?: number
   createdAt?: number
   updatedAt?: number
+  /** 账号是否支持签到（SCNet 纯 API Key 账号为 false）。 */
+  checkinSupported?: boolean
   [key: string]: unknown
 }
 
@@ -28,6 +30,13 @@ export interface ParallelSystem {
   supportsCheckin?: boolean
   supportsLocalImport?: boolean
   supportsBrowserLogin?: boolean
+  bridge?: boolean
+  connected?: boolean
+  baseUrl?: string
+  apiKeyConfigured?: boolean
+  aliases?: string[]
+  modelPrefixes?: string[]
+  error?: string
   region?: string
   [key: string]: unknown
 }
@@ -61,10 +70,24 @@ export interface ParallelChannelApi {
   endpoint(): Promise<ParallelEndpoint>
   settings(): Promise<Record<string, any>>
   saveSettings(patch: Record<string, any>): Promise<Record<string, any>>
-  testProxy(config: Record<string, any>): Promise<{ ok: boolean; status?: number; latencyMs?: number; message?: string }>
+  testProxy(
+    config: Record<string, any>,
+  ): Promise<{ ok: boolean; status?: number; latencyMs?: number; message?: string }>
+  testConnection(config: Record<string, any>): Promise<{
+    ok: boolean
+    connected?: boolean
+    status?: number
+    latencyMs?: number
+    baseUrl?: string
+    models?: number
+    apiKeyConfigured?: boolean
+    message?: string
+  }>
   accounts(): Promise<{ accounts: ParallelAccount[]; selectedId?: string }>
   selectAccount(id: string): Promise<{ selectedId: string }>
-  importAccount(body: Record<string, any>): Promise<{ accounts: ParallelAccount[] }>
+  importAccount(
+    body: Record<string, any>,
+  ): Promise<{ accounts: ParallelAccount[]; imported?: number; errors?: string[] }>
   importLocal(body?: Record<string, any>): Promise<{ accounts: ParallelAccount[] }>
   updateAccount(id: string, patch: { name?: string; enabled?: boolean }): Promise<{ account: ParallelAccount }>
   removeAccount(id: string): Promise<{ ok: boolean }>
@@ -79,6 +102,13 @@ export interface ParallelChannelApi {
   loginPoll(): Promise<ParallelLoginState>
   loginChoice(body: Record<string, any>): Promise<ParallelLoginState>
   loginCancel(): Promise<{ ok: boolean }>
+  /** 发送短信验证码（多方式登录渠道）；返回 `smsId` 供 verify 复用会话快照。 */
+  loginSmsSend(body: {
+    phone: string
+    captchaVerifyParam?: string
+  }): Promise<{ ok: boolean; smsId: string; phone: string; expiresAt: number }>
+  /** 校验短信验证码并完成登录。 */
+  loginSmsVerify(body: { smsId?: string; phone?: string; code: string; name?: string }): Promise<ParallelLoginState>
   importBundle(bundle: unknown, mode: "merge" | "replace"): Promise<any>
 }
 
@@ -117,11 +147,13 @@ export function createParallelApi(slug: string): ParallelChannelApi {
     settings: () => request("/settings"),
     saveSettings: (patch) => request("/settings", { method: "PUT", body: JSON.stringify(patch) }),
     testProxy: (config) => post("/proxy/test", config),
+    testConnection: (config) => post("/connection/test", config),
     accounts: () => request("/accounts"),
     selectAccount: (id) => post(`/accounts/${encodeURIComponent(id)}/select`),
     importAccount: (body) => post("/accounts/import", body),
     importLocal: (body) => post("/accounts/import-local", body ?? {}),
-    updateAccount: (id, patch) => request(`/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+    updateAccount: (id, patch) =>
+      request(`/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
     removeAccount: (id) => request(`/accounts/${encodeURIComponent(id)}`, { method: "DELETE" }),
     refreshAccount: (id) => post(`/accounts/${encodeURIComponent(id)}/refresh`),
     testAccount: (id) => post(`/accounts/${encodeURIComponent(id)}/test`),
@@ -134,6 +166,8 @@ export function createParallelApi(slug: string): ParallelChannelApi {
     loginPoll: () => request("/login/poll"),
     loginChoice: (body) => post("/login/choice", body),
     loginCancel: () => post("/login/cancel"),
+    loginSmsSend: (body) => post("/login/sms/send", body),
+    loginSmsVerify: (body) => post("/login/sms/verify", body),
     importBundle: (bundle, mode) => post("/import", { bundle, mode }),
   }
 }

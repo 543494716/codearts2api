@@ -78,14 +78,15 @@ export function createChannelRouter(service: ParallelService, options: { dataDir
   router.get(
     "/system",
     wrap(async (_req, res) => {
-      res.json(
-        service.system?.() ?? {
-          slug: service.slug,
-          prefix: service.prefix,
-          displayName: service.displayName,
-          accounts: (await service.accounts()).length,
-        },
-      )
+      const info = service.system
+        ? await service.system()
+        : {
+            slug: service.slug,
+            prefix: service.prefix,
+            displayName: service.displayName,
+            accounts: (await service.accounts()).length,
+          }
+      res.json(info)
     }),
   )
 
@@ -114,6 +115,17 @@ export function createChannelRouter(service: ParallelService, options: { dataDir
     }),
   )
 
+  router.post(
+    "/connection/test",
+    wrap(async (req, res) => {
+      if (!service.testConnection) {
+        res.status(400).json({ error: `${service.displayName} 不支持连接测试` })
+        return
+      }
+      res.json(await service.testConnection(asRecord(req.body)))
+    }),
+  )
+
   router.get(
     "/accounts",
     wrap(async (_req, res) => {
@@ -127,8 +139,17 @@ export function createChannelRouter(service: ParallelService, options: { dataDir
   router.post(
     "/accounts/import",
     wrap(async (req, res) => {
-      await service.importAccount(asRecord(req.body))
-      res.json({ accounts: await service.accounts() })
+      const result = await service.importAccount(asRecord(req.body))
+      // 账号列表统一以 accounts() 为准。`imported` / `errors` 是「一次导入多个凭据」的
+      // 摘要（scnet 会解析纯文本里的多条凭据），只透传这两个**白名单**字段 ——
+      // 渠道返回值里可能带凭据视图，不能整体回显给前端。
+      const payload: Record<string, any> = { accounts: await service.accounts() }
+      if (result !== null && typeof result === "object" && !Array.isArray(result)) {
+        const summary = result as Record<string, any>
+        if (typeof summary["imported"] === "number") payload["imported"] = summary["imported"]
+        if (Array.isArray(summary["errors"])) payload["errors"] = summary["errors"].map(String)
+      }
+      res.json(payload)
     }),
   )
 
@@ -275,6 +296,28 @@ export function createChannelRouter(service: ParallelService, options: { dataDir
     }),
   )
 
+  router.post(
+    "/login/sms/send",
+    wrap(async (req, res) => {
+      if (!service.loginSmsSend) {
+        res.status(400).json({ error: `${service.displayName} 不支持短信验证码登录` })
+        return
+      }
+      res.json(await service.loginSmsSend(asRecord(req.body)))
+    }),
+  )
+
+  router.post(
+    "/login/sms/verify",
+    wrap(async (req, res) => {
+      if (!service.loginSmsVerify) {
+        res.status(400).json({ error: `${service.displayName} 不支持短信验证码登录` })
+        return
+      }
+      res.json(await service.loginSmsVerify(asRecord(req.body)))
+    }),
+  )
+
   router.get(
     "/export",
     wrap(async (_req, res) => {
@@ -294,7 +337,10 @@ export function createChannelRouter(service: ParallelService, options: { dataDir
       const mode: ImportMode = body["mode"] === "replace" ? "replace" : "merge"
       const payload = body["bundle"] ?? body
       const outcome = service.importBundle(payload, mode)
-      res.json({ ...(typeof outcome === "object" && outcome !== null ? outcome : { ok: true }), accounts: await service.accounts() })
+      res.json({
+        ...(typeof outcome === "object" && outcome !== null ? outcome : { ok: true }),
+        accounts: await service.accounts(),
+      })
     }),
   )
 

@@ -106,7 +106,7 @@ export function openAuthBrowser(
         ...proxyArgs,
         url,
       ],
-      { stdio: "ignore", windowsHide: true },
+      { stdio: "ignore", windowsHide: false },
     )
   } catch {
     removeProfile(profile)
@@ -132,10 +132,12 @@ export interface LaunchOptions {
   args: string[]
   cdpPort: number
   timeoutMs?: number
+  /** 需要用户在该窗口里操作的场景（如登录）必须为 true，否则 Windows 上窗口会被隐藏。 */
+  visible?: boolean
 }
 
 export async function launchBrowser(options: LaunchOptions): Promise<ChildProcess> {
-  const child = spawn(options.exe, options.args, { stdio: "ignore", windowsHide: true })
+  const child = spawn(options.exe, options.args, { stdio: "ignore", windowsHide: options.visible !== true })
   const deadline = Date.now() + (options.timeoutMs ?? 30_000)
   while (Date.now() < deadline) {
     try {
@@ -195,6 +197,96 @@ function webSocketEvaluate(webSocketUrl: string, expression: string, timeoutMs: 
     ws.addEventListener("error", () => finish(undefined))
     ws.addEventListener("close", () => finish(undefined))
   })
+}
+
+export interface CdpCookie {
+  name: string
+  value: string
+  domain: string
+  path?: string
+  httpOnly?: boolean
+  secure?: boolean
+}
+
+/** 通过 CDP 读取指定页面目标的全部 Cookie（含 HttpOnly）。 */
+export function cdpCookies(webSocketUrl: string, timeoutMs = 8000): Promise<CdpCookie[]> {
+  return new Promise((resolve) => {
+    const WS = (globalThis as any).WebSocket
+    if (typeof WS !== "function") {
+      resolve([])
+      return
+    }
+    let settled = false
+    const finish = (value: CdpCookie[]) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      try {
+        ws?.close()
+      } catch {
+        /* ignore */
+      }
+      resolve(value)
+    }
+    const ws = new WS(webSocketUrl)
+    const timer = setTimeout(() => finish([]), timeoutMs)
+    ws.addEventListener("open", () => {
+      ws.send(JSON.stringify({ id: 1, method: "Network.getAllCookies" }))
+    })
+    ws.addEventListener("message", (event: any) => {
+      try {
+        const message = JSON.parse(String(event.data))
+        if (message.id !== 1) return
+        finish(Array.isArray(message.result?.cookies) ? (message.result.cookies as CdpCookie[]) : [])
+      } catch {
+        /* 忽略非 JSON 帧 */
+      }
+    })
+    ws.addEventListener("error", () => finish([]))
+    ws.addEventListener("close", () => finish([]))
+  })
+}
+
+/** 读取当前调试端口下匹配页面的地址与全部 Cookie（一次调用，失败返回 undefined）。 */
+export async function cdpPageSnapshot(
+  port: number,
+  urlPattern?: RegExp,
+): Promise<{ url: string; cookies: CdpCookie[] } | undefined> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) })
+    const targets = (await response.json()) as any[]
+    const pages = targets.filter((item) => item?.type === "page" && item?.webSocketDebuggerUrl)
+    const page =
+      (urlPattern ? pages.find((item) => urlPattern.test(String(item.url ?? ""))) : undefined) ?? pages[0]
+    if (!page) return undefined
+    const cookies = await cdpCookies(String(page.webSocketDebuggerUrl))
+    return { url: String(page.url ?? ""), cookies }
+  } catch {
+    return undefined
+  }
+}
+
+/** 读取当前调试端口下匹配页面的全部 Cookie（一次调用，失败返回 undefined）。 */
+export async function cdpPageCookies(port: number, urlPattern?: RegExp): Promise<CdpCookie[] | undefined> {
+  const snapshot = await cdpPageSnapshot(port, urlPattern)
+  return snapshot?.cookies
+}
+
+/** 反复轮询匹配页面上的 Cookie，直到 predicate 命中或超时。 */
+export async function cdpWaitForCookie(
+  port: number,
+  predicate: (cookie: CdpCookie) => boolean,
+  options: { urlPattern?: RegExp; timeoutMs?: number; intervalMs?: number } = {},
+): Promise<CdpCookie | undefined> {
+  const deadline = Date.now() + (options.timeoutMs ?? 20_000)
+  const interval = options.intervalMs ?? 1000
+  while (Date.now() < deadline) {
+    const cookies = await cdpPageCookies(port, options.urlPattern)
+    const hit = cookies?.find(predicate)
+    if (hit) return hit
+    await sleep(interval)
+  }
+  return undefined
 }
 
 /** 反复尝试在匹配的页面里执行表达式，直到返回非 undefined 或超时。 */

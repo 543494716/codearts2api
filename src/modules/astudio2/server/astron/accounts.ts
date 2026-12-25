@@ -52,6 +52,19 @@ function localId(seed: string): string {
   return `local_${createHash("sha256").update(seed).digest("hex").slice(0, 16)}`
 }
 
+interface TodayGrant {
+  amount: number
+  reason: string
+}
+
+type GrantLookup = { status: "ok"; grant?: TodayGrant } | { status: "dead" } | { status: "failed"; message: string }
+
+/** 北京时间当日 00:00:00 ~ 23:59:59（points/details 的 startTime/endTime 约定）。 */
+function beijingDateRange(now = Date.now()): { startTime: string; endTime: string } {
+  const day = new Date(now + 8 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  return { startTime: `${day} 00:00:00`, endTime: `${day} 23:59:59` }
+}
+
 /** Account persistence, credential refresh, status and benefits. */
 export class AccountService {
   private readonly log = rootLogger.child({ module: "accounts" })
@@ -379,17 +392,27 @@ export class AccountService {
     return updated ?? account
   }
 
+  /** 查询北京时间当日积分流水，确认每日登录 GRANT 是否已入账。 */
+  private async queryTodayGrant(session: AstronSession): Promise<GrantLookup> {
+    const { startTime, endTime } = beijingDateRange()
+    try {
+      const rows = await this.client.pointsDetails(session, startTime, endTime)
+      const grant = rows.find((row) => row.operation === "GRANT" && /每日|登录/u.test(row.reason))
+      if (grant === undefined) return { status: "ok" }
+      return { status: "ok", grant: { amount: grant.amount, reason: grant.reason } }
+    } catch (error: unknown) {
+      if (isSessionExpired(error)) return { status: "dead" }
+      return { status: "failed", message: messageOf(error) }
+    }
+  }
+
   async checkin(id: string, mode: "manual" | "auto" = "manual"): Promise<CheckinResult> {
     const account = this.store.account(id)
     if (account === undefined) throw new Error("账号不存在")
     const session = this.sessionFor(account)
     const settings = this.store.settings
     const name = account.nickname || account.name || account.accountId
-    const logCheckin = (
-      state: "done" | "skipped" | "blocked" | "unknown" | "error",
-      message: string,
-      points = 0,
-    ) =>
+    const logCheckin = (state: "done" | "skipped" | "blocked" | "unknown" | "error", message: string, points = 0) =>
       appendParallelCheckin({
         channel: "astudio2",
         channelName: "AStudio",
@@ -412,24 +435,44 @@ export class AccountService {
       error: "",
     }
     const balanceBefore = account.pointsBalance + account.sparkBalance
-    try {
-      const tenant = await this.client.initTenantApp(session)
-      if (tenant.banned) {
-        this.store.updateAccount(id, { statusNote: "账号已被封禁", enabled: false })
-        result.error = "账号已被封禁"
+    // 上游协议：先查当日积分流水，已入账则不再重复 init-app。
+    const before = await this.queryTodayGrant(session)
+    if (before.status === "dead") {
+      this.store.updateAccount(id, { sessionOk: false, statusNote: "会话已失效，请重新登录" })
+      result.error = "会话已失效，请重新登录"
+      await this.record(account, "签到", "failed", result.error)
+      logCheckin("error", result.error)
+      return result
+    }
+    if (before.status === "failed") {
+      // 流水接口不可用时不阻断签到，后续以余额差值兜底判定。
+      this.log.warn("query today's points grant failed", { accountId: id, message: truncate(before.message, 200) })
+    }
+    const alreadyGranted = before.status === "ok" && before.grant !== undefined
+    const grantedAmount = before.status === "ok" && before.grant !== undefined ? before.grant.amount : 0
+    if (alreadyGranted) {
+      result.actions.push("每日登录")
+      await this.record(account, "签到", "skipped", `今日积分已入账（+${grantedAmount}）`)
+    } else {
+      try {
+        const tenant = await this.client.initTenantApp(session)
+        if (tenant.banned) {
+          this.store.updateAccount(id, { statusNote: "账号已被封禁", enabled: false })
+          result.error = "账号已被封禁"
+          await this.record(account, "签到", "failed", result.error)
+          logCheckin("error", result.error)
+          return result
+        }
+        result.actions.push("每日登录")
+        await this.record(account, "签到", "ok", "init-app")
+      } catch (error: unknown) {
+        result.error = truncate(messageOf(error), 300)
         await this.record(account, "签到", "failed", result.error)
+        if (isSessionExpired(error))
+          this.store.updateAccount(id, { sessionOk: false, statusNote: "会话已失效，请重新登录" })
         logCheckin("error", result.error)
         return result
       }
-      result.actions.push("每日登录")
-      await this.record(account, "签到", "ok", "init-app")
-    } catch (error: unknown) {
-      result.error = truncate(messageOf(error), 300)
-      await this.record(account, "签到", "failed", result.error)
-      if (isSessionExpired(error))
-        this.store.updateAccount(id, { sessionOk: false, statusNote: "会话已失效，请重新登录" })
-      logCheckin("error", result.error)
-      return result
     }
 
     if (settings.checkinCompletePopups) {
@@ -488,11 +531,31 @@ export class AccountService {
       result.spark = refreshed.sparkBalance
       result.popups = refreshed.pendingPopups
       result.plan = refreshed.planName
-      result.pointsDelta = refreshed.pointsBalance + refreshed.sparkBalance - balanceBefore
+      const balanceDelta = refreshed.pointsBalance + refreshed.sparkBalance - balanceBefore
+      let grantDelta = 0
+      if (!alreadyGranted) {
+        // 上游协议：init-app 后再查一次流水，确认每日 GRANT 是否真正入账。
+        const after = await this.queryTodayGrant(session)
+        if (after.status === "ok" && after.grant !== undefined) grantDelta = after.grant.amount
+        else if (after.status === "dead") {
+          this.store.updateAccount(id, { sessionOk: false, statusNote: "会话已失效，请重新登录" })
+        } else if (after.status === "failed") {
+          this.log.warn("confirm today's points grant failed", {
+            accountId: id,
+            message: truncate(after.message, 200),
+          })
+        }
+      }
+      result.pointsDelta = alreadyGranted ? 0 : grantDelta > 0 ? grantDelta : balanceDelta
       this.store.recordCheckin(id, localDayKey(), result.actions.join("、") || "已签到", result.pointsDelta)
       this.store.updateAccount(id, { lastClaimAt: Date.now() })
       if (result.actions.length > 0 && result.pointsDelta === 0) {
-        await this.record(account, "结算", "skipped", "调用成功但积分无变化（可能今日已领）")
+        await this.record(
+          account,
+          "结算",
+          "skipped",
+          alreadyGranted ? "今日积分已入账" : "调用成功但积分无变化（可能今日已领）",
+        )
       }
     } catch (error: unknown) {
       result.error = truncate(messageOf(error), 300)
@@ -501,7 +564,11 @@ export class AccountService {
     if (result.error !== "") {
       logCheckin("error", result.error, result.pointsDelta)
     } else if (result.actions.length > 0 && result.pointsDelta === 0) {
-      logCheckin("skipped", `${label}（积分无变化，可能今日已领）`, result.pointsDelta)
+      logCheckin(
+        "skipped",
+        alreadyGranted ? `${label}（今日积分已入账）` : `${label}（积分无变化，可能今日已领）`,
+        result.pointsDelta,
+      )
     } else {
       logCheckin("done", result.pointsDelta > 0 ? `${label}，+${result.pointsDelta} 积分` : label, result.pointsDelta)
     }

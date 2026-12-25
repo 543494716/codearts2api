@@ -71,6 +71,7 @@ export function ParallelPanel({ channel }: { channel: string }) {
 
   const [tab, setTab] = useState<Tab>("overview")
   const [system, setSystem] = useState<ParallelSystem | null>(null)
+  const aliasPrefixes = Array.isArray(system?.aliases) && system.aliases.length > 0 ? system.aliases : ["teleagnet"]
   const [endpoint, setEndpoint] = useState<ParallelEndpoint | null>(null)
   const [accounts, setAccounts] = useState<ParallelAccount[]>([])
   const [selectedId, setSelectedId] = useState("")
@@ -83,6 +84,7 @@ export function ParallelPanel({ channel }: { channel: string }) {
   const [loginOpen, setLoginOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [proxyTest, setProxyTest] = useState<{ ok: boolean; message: string } | null>(null)
+  const [connectionTest, setConnectionTest] = useState<{ ok: boolean; message: string } | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -190,7 +192,8 @@ export function ParallelPanel({ channel }: { channel: string }) {
     )
   }
   if (ui.settings?.includes("rotate")) settingsSummary.push(form.rotate === true ? "多账号轮换：开" : "多账号轮换：关")
-  if (ui.settings?.includes("autoCheckin")) settingsSummary.push(form.autoCheckin === true ? "每日自动签到：开" : "每日自动签到：关")
+  if (ui.settings?.includes("autoCheckin"))
+    settingsSummary.push(form.autoCheckin === true ? "每日自动签到：开" : "每日自动签到：关")
   if (ui.settings?.includes("checkinHour")) {
     const hour = Number.isFinite(Number(form.checkinHour)) ? Number(form.checkinHour) : 9
     settingsSummary.push(`签到时刻：${hour} 时`)
@@ -212,6 +215,27 @@ export function ParallelPanel({ channel }: { channel: string }) {
     const dir = String(form.userDataDir ?? "").trim()
     settingsSummary.push(`夸克数据目录：${dir !== "" ? dir : "默认（%LOCALAPPDATA%\\Quark\\User Data）"}`)
   }
+  if (ui.settings?.includes("baseUrl")) {
+    const baseUrl = String(form.baseUrl ?? "").trim()
+    settingsSummary.push(`Agent2API 地址：${baseUrl !== "" ? baseUrl : "默认 http://127.0.0.1:3065"}`)
+  }
+  if (ui.settings?.includes("apiKey")) {
+    const apiKey = String(form.apiKey ?? "").trim()
+    settingsSummary.push(`Agent2API API Key：${apiKey !== "" ? "已配置" : "未配置"}`)
+  }
+  if (ui.settings?.includes("keepaliveEnabled")) {
+    settingsSummary.push(`实例保活：${form.keepaliveEnabled === true ? "开" : "关"}`)
+  }
+  if (ui.settings?.includes("keepaliveRefreshSec")) {
+    const sec = Number(form.keepaliveRefreshSec)
+    settingsSummary.push(`保活间隔：${Number.isFinite(sec) && sec > 0 ? `${Math.round(sec)} 秒` : "30 分钟"}`)
+  }
+  if (ui.settings?.includes("autoRelogin")) {
+    settingsSummary.push(`会话失效自动重登：${form.autoRelogin === true ? "开" : "关"}`)
+  }
+  if (ui.settings?.includes("gatewayRelayKey")) {
+    settingsSummary.push(`网关 Relay Key：${String(form.gatewayRelayKey ?? "").trim() !== "" ? "已配置" : "官方内置"}`)
+  }
 
   const toggleAutoCheckin = async (value: boolean) => {
     setError("")
@@ -230,6 +254,30 @@ export function ParallelPanel({ channel }: { channel: string }) {
       ...(current ?? settings),
       proxy: { ...asProxyForm((current ?? settings).proxy), ...patch },
     }))
+  }
+
+  const testConnection = async () => {
+    setBusy("connection-test")
+    setError("")
+    setNotice("")
+    setConnectionTest(null)
+    try {
+      const result = await api.testConnection({
+        baseUrl: String((draft ?? settings).baseUrl ?? ""),
+        apiKey: String((draft ?? settings).apiKey ?? ""),
+      })
+      const ok = result.ok === true
+      const message = String(result.message ?? (ok ? "连接成功" : "连接失败"))
+      setConnectionTest({ ok, message })
+      if (ok) setNotice(message)
+      else setError(message)
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err)
+      setConnectionTest({ ok: false, message })
+      setError(message)
+    } finally {
+      setBusy("")
+    }
   }
 
   const testProxy = async () => {
@@ -268,9 +316,11 @@ export function ParallelPanel({ channel }: { channel: string }) {
             <p>{ui.description}</p>
           </div>
           <div className={styles.toolbar} style={{ margin: 0 }}>
-            <button type="button" className="c2a-btn" onClick={() => setLoginOpen(true)}>
-              登录 / 导入
-            </button>
+            {ui.bridge ? null : (
+              <button type="button" className="c2a-btn" onClick={() => setLoginOpen(true)}>
+                登录 / 导入
+              </button>
+            )}
             <button type="button" className="c2a-btn c2a-btn--ghost" onClick={() => void load()}>
               刷新
             </button>
@@ -302,62 +352,106 @@ export function ParallelPanel({ channel }: { channel: string }) {
             <div className={styles.grid}>
               <section className={styles.card}>
                 <h2 className={styles.cardTitle}>概览</h2>
-                <div className={styles.statRow}>
-                  <span>账号</span>
-                  <strong>
-                    {healthyAccounts} / {accounts.length}
-                  </strong>
-                </div>
-                <div className={styles.statRow}>
-                  <span>当前账号</span>
-                  <strong>
-                    {accounts.length === 0 ? "—" : rotatingNow ? "多账号轮换中" : (selectedAccount?.name ?? "—")}
-                  </strong>
-                </div>
-                <div className={styles.statRow}>
-                  <span>可下发模型</span>
-                  <strong>
-                    {system?.models ?? availableModels} / {models.length}
-                  </strong>
-                </div>
-                <div className={styles.statRow}>
-                  <span>{ui.balanceLabel}汇总</span>
-                  <strong>
-                    {accounts.length === 0
-                      ? "—"
-                      : ui.balance === "usage"
-                        ? formatBalance(accounts[0], ui)
-                        : (() => {
-                            let sum = 0
-                            let known = false
-                            for (const account of accounts) {
-                              const value =
-                                ui.balance === "balance"
-                                  ? Number(asObj(account.balance).remaining)
-                                  : Number(asObj(account.credits).total)
-                              if (Number.isFinite(value)) {
-                                sum += value
-                                known = true
-                              }
-                            }
-                            return known ? sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 }) : "—"
-                          })()}
-                  </strong>
-                </div>
-                <div className={styles.statRow}>
-                  <span>模型前缀</span>
-                  <strong>
-                    <code>{ui.prefix}/</code>
-                  </strong>
-                </div>
-                <div className={styles.statRow}>
-                  <span>最近检查</span>
-                  <strong>
-                    {accounts.length > 0
-                      ? fmtTime(Math.max(...accounts.map((account) => Number(account.lastCheckedAt ?? 0))))
-                      : "—"}
-                  </strong>
-                </div>
+                {ui.bridge ? (
+                  <>
+                    <div className={styles.statRow}>
+                      <span>Agent2API 连接</span>
+                      <strong>
+                        <span className={system?.connected === true ? styles.badgeOk : styles.badgeBad}>
+                          {system?.connected === true ? "已连接" : "未连接"}
+                        </span>
+                      </strong>
+                    </div>
+                    <div className={styles.statRow}>
+                      <span>Agent2API 地址</span>
+                      <strong className={styles.mono}>{String(system?.baseUrl ?? form.baseUrl ?? "—")}</strong>
+                    </div>
+                    <div className={styles.statRow}>
+                      <span>API Key</span>
+                      <strong>{system?.apiKeyConfigured === true ? "已配置" : "未配置"}</strong>
+                    </div>
+                    <div className={styles.statRow}>
+                      <span>可下发模型</span>
+                      <strong>
+                        {system?.models ?? availableModels} / {models.length}
+                      </strong>
+                    </div>
+                    <div className={styles.statRow}>
+                      <span>模型前缀</span>
+                      <strong>
+                        <code>{ui.prefix}/</code>
+                      </strong>
+                    </div>
+                    {typeof system?.error === "string" && system.error !== "" ? (
+                      <p className={styles.hint}>{system.error}</p>
+                    ) : null}
+                    {system?.connected !== true ? (
+                      <p className={styles.hint}>
+                        请先启动 Agent2API 并确认已安装并启用 teleagent-agent2api 插件，然后在「设置」中填写地址与 API
+                        Key。
+                      </p>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <div className={styles.statRow}>
+                      <span>账号</span>
+                      <strong>
+                        {healthyAccounts} / {accounts.length}
+                      </strong>
+                    </div>
+                    <div className={styles.statRow}>
+                      <span>当前账号</span>
+                      <strong>
+                        {accounts.length === 0 ? "—" : rotatingNow ? "多账号轮换中" : (selectedAccount?.name ?? "—")}
+                      </strong>
+                    </div>
+                    <div className={styles.statRow}>
+                      <span>可下发模型</span>
+                      <strong>
+                        {system?.models ?? availableModels} / {models.length}
+                      </strong>
+                    </div>
+                    <div className={styles.statRow}>
+                      <span>{ui.balanceLabel}汇总</span>
+                      <strong>
+                        {accounts.length === 0
+                          ? "—"
+                          : ui.balance === "usage"
+                            ? formatBalance(accounts[0], ui)
+                            : (() => {
+                                let sum = 0
+                                let known = false
+                                for (const account of accounts) {
+                                  const value =
+                                    ui.balance === "balance"
+                                      ? Number(asObj(account.balance).remaining)
+                                      : Number(asObj(account.credits).total)
+                                  if (Number.isFinite(value)) {
+                                    sum += value
+                                    known = true
+                                  }
+                                }
+                                return known ? sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 }) : "—"
+                              })()}
+                      </strong>
+                    </div>
+                    <div className={styles.statRow}>
+                      <span>模型前缀</span>
+                      <strong>
+                        <code>{ui.prefix}/</code>
+                      </strong>
+                    </div>
+                    <div className={styles.statRow}>
+                      <span>最近检查</span>
+                      <strong>
+                        {accounts.length > 0
+                          ? fmtTime(Math.max(...accounts.map((account) => Number(account.lastCheckedAt ?? 0))))
+                          : "—"}
+                      </strong>
+                    </div>
+                  </>
+                )}
               </section>
 
               {ui.balance === "usage" ? (
@@ -457,7 +551,7 @@ export function ParallelPanel({ channel }: { channel: string }) {
               ) : null}
 
               <section className={styles.card}>
-                <h2 className={styles.cardTitle}>自动任务</h2>
+                <h2 className={styles.cardTitle}>{ui.bridge ? "连接配置" : "自动任务"}</h2>
                 {settingsSummary.length > 0 ? (
                   settingsSummary.map((line) => (
                     <div className={styles.statRow} key={line}>
@@ -466,9 +560,11 @@ export function ParallelPanel({ channel }: { channel: string }) {
                     </div>
                   ))
                 ) : (
-                  <p className={styles.hint}>当前渠道没有可配置的自动任务。</p>
+                  <p className={styles.hint}>
+                    {ui.bridge ? "尚未配置 Agent2API 连接。" : "当前渠道没有可配置的自动任务。"}
+                  </p>
                 )}
-                <p className={styles.hint}>{ui.loginHint}</p>
+                {ui.loginHint !== "" ? <p className={styles.hint}>{ui.loginHint}</p> : null}
               </section>
 
               <section className={styles.card}>
@@ -524,125 +620,216 @@ export function ParallelPanel({ channel }: { channel: string }) {
               </section>
             </div>
 
-            <section className={styles.tableCard}>
-              <div className={styles.tableHead}>
-                <h2 className={styles.cardTitle}>账号状态</h2>
-                <button type="button" className="c2a-btn c2a-btn--ghost" onClick={() => setTab("accounts")}>
-                  管理账号
-                </button>
-              </div>
-              {accounts.length === 0 ? (
-                <div className={styles.empty}>还没有账号。点击右上角「登录 / 导入」添加第一个账号。</div>
-              ) : (
-                <table className={styles.table}>
-                  <thead>
-                    <tr>
-                      <th>账号</th>
-                      <th>状态</th>
-                      <th>{ui.balanceLabel}</th>
-                      <th>模型</th>
-                      <th>最近检查</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {accounts.slice(0, 8).map((account) => {
-                      const err = typeof account.error === "string" ? account.error : ""
-                      return (
-                        <tr key={account.id}>
-                          <td>
-                            {account.name}
-                            {!account.enabled && <span className={styles.badge}>已停用</span>}
-                          </td>
-                          <td>
-                            <span className={err === "" ? styles.badgeOk : styles.badgeBad}>
-                              {err === "" ? "就绪" : "异常"}
-                            </span>
-                            {err !== "" && <div className={styles.hint}>{err}</div>}
-                          </td>
-                          <td className={styles.mono}>{formatBalance(account, ui)}</td>
-                          <td className={styles.mono}>{Number(account.models ?? 0)}</td>
-                          <td className={styles.mono}>{fmtTime(Number(account.lastCheckedAt ?? 0))}</td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              )}
-            </section>
+            {ui.bridge ? (
+              <section className={styles.tableCard}>
+                <div className={styles.tableHead}>
+                  <h2 className={styles.cardTitle}>Agent2API</h2>
+                  <a
+                    className="c2a-btn c2a-btn--ghost"
+                    href={String(system?.baseUrl ?? form.baseUrl ?? "http://127.0.0.1:3065")}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    打开 Agent2API
+                  </a>
+                </div>
+                <p className={styles.hint}>
+                  TeleAgent 的账号登录、插件启用与模型配置都在本机已有 Agent2API 中完成；本渠道不会额外启动新的
+                  Agent2API 实例，也不经过上游网关。
+                </p>
+                <div className={styles.statRow}>
+                  <span>模型前缀 / 兼容前缀</span>
+                  <strong className={styles.mono}>
+                    {ui.prefix}/ · {aliasPrefixes.map((alias) => `${alias}/`).join(" / ")}
+                  </strong>
+                </div>
+                <div className={styles.statRow}>
+                  <span>模型目录来源</span>
+                  <strong className={styles.mono}>Agent2API /v1/models</strong>
+                </div>
+                <div className={styles.statRow}>
+                  <span>对话转发目标</span>
+                  <strong className={styles.mono}>Agent2API /v1/chat/completions（直连，不经过上游网关）</strong>
+                </div>
+                <div className={styles.statRow}>
+                  <span>独立入口启动</span>
+                  <strong className={styles.mono}>pnpm run start:teleagent</strong>
+                </div>
+                <div className={styles.statRow}>
+                  <span>独立监听 / 数据目录</span>
+                  <strong className={styles.mono}>http://127.0.0.1:8090 · &lt;home&gt;/teleagent</strong>
+                </div>
+                <p className={styles.hint}>
+                  独立入口读取 TELEAGENT_HOST / TELEAGENT_PORT /
+                  TELEAGENT_DATA_DIR，自带客户端密钥（&lt;dataDir&gt;/client-key）与 管理接口鉴权；只接受 {ui.prefix}/
+                  或 {aliasPrefixes.map((alias) => `${alias}/`).join(" / ")} 前缀的模型，其他模型直接返回
+                  400，不回落上游网关。
+                </p>
+              </section>
+            ) : (
+              <section className={styles.tableCard}>
+                <div className={styles.tableHead}>
+                  <h2 className={styles.cardTitle}>账号状态</h2>
+                  <button type="button" className="c2a-btn c2a-btn--ghost" onClick={() => setTab("accounts")}>
+                    管理账号
+                  </button>
+                </div>
+                {accounts.length === 0 ? (
+                  <div className={styles.empty}>还没有账号。点击右上角「登录 / 导入」添加第一个账号。</div>
+                ) : (
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>账号</th>
+                        <th>状态</th>
+                        <th>{ui.balanceLabel}</th>
+                        <th>模型</th>
+                        <th>最近检查</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {accounts.slice(0, 8).map((account) => {
+                        const err = typeof account.error === "string" ? account.error : ""
+                        return (
+                          <tr key={account.id}>
+                            <td>
+                              {account.name}
+                              {!account.enabled && <span className={styles.badge}>已停用</span>}
+                            </td>
+                            <td>
+                              <span className={err === "" ? styles.badgeOk : styles.badgeBad}>
+                                {err === "" ? "就绪" : "异常"}
+                              </span>
+                              {err !== "" && <div className={styles.hint}>{err}</div>}
+                            </td>
+                            <td className={styles.mono}>{formatBalance(account, ui)}</td>
+                            <td className={styles.mono}>{Number(account.models ?? 0)}</td>
+                            <td className={styles.mono}>{fmtTime(Number(account.lastCheckedAt ?? 0))}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </section>
+            )}
           </>
         )}
 
-        {tab === "accounts" && (
-          <ParallelAccounts
-            channel={ui}
-            accounts={accounts}
-            busy={busy}
-            selectedId={selectedId}
-            rotating={rotatingNow}
-            onSelect={(id) =>
-              void run(`select:${id}`, async () => {
-                const result = await api.selectAccount(id)
-                return result.selectedId ? "已将该账号设为当前（已停止轮换）" : "已更新当前账号"
-              })
-            }
-            onLogin={() => setLoginOpen(true)}
-            onRefresh={(id) =>
-              void run(`refresh:${id}`, async () => {
-                await api.refreshAccount(id)
-                return "已刷新账号"
-              })
-            }
-            onTest={(id) =>
-              void run(`test:${id}`, async () => {
-                const result = await api.testAccount(id)
-                return result.ok
-                  ? `探活通过（${result.latencyMs ?? 0}ms）${result.reply ? `：${String(result.reply)}` : ""}`
-                  : "探活失败"
-              })
-            }
-            onCheckin={(id) =>
-              void run(`checkin:${id}`, async () => {
-                const result = await api.checkinAccount(id)
-                return String(result.message ?? "签到操作完成")
-              })
-            }
-            onCheckinAll={() =>
-              void run("checkin-all", async () => {
-                const { results } = await api.checkinAll()
-                const done = results.filter((item) => item?.state === "done").length
-                const rest = results.length - done
-                return `全部签到完成：成功 ${done} 个${rest > 0 ? `，未完成 ${rest} 个` : ""}`
-              })
-            }
-            onToggle={(id, enabled) =>
-              void run(`toggle:${id}`, async () => {
-                await api.updateAccount(id, { enabled })
-                return enabled ? "账号已启用" : "账号已停用"
-              })
-            }
-            onRemove={(id) =>
-              void run(`remove:${id}`, async () => {
-                await api.removeAccount(id)
-                return "账号已删除"
-              })
-            }
-            onRename={(id, name) =>
-              void run(`rename:${id}`, async () => {
-                await api.updateAccount(id, { name })
-                return "账号已改名"
-              })
-            }
-            onExport={() => void run("export", async () => void (await doExport()))}
-            onImportFile={(file, mode) =>
-              void run("import-file", async () => {
-                const text = await file.text()
-                const bundle = JSON.parse(text)
-                const result = await api.importBundle(bundle, mode)
-                return `备份导入完成：导入 ${Number(result.imported ?? 0)} 个，跳过 ${Number(result.skipped ?? 0)} 个`
-              })
-            }
-          />
-        )}
+        {tab === "accounts" &&
+          (ui.bridge ? (
+            <section className={styles.tableCard}>
+              <div className={styles.tableHead}>
+                <h2 className={styles.cardTitle}>账号</h2>
+                <a
+                  className="c2a-btn c2a-btn--ghost"
+                  href={String(system?.baseUrl ?? form.baseUrl ?? "http://127.0.0.1:3065")}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  打开 Agent2API
+                </a>
+              </div>
+              <p className={styles.hint}>
+                TeleAgent 的账号登录、插件启用与模型配置都在本机已有 Agent2API 中完成，本渠道不维护独立账号池。 在
+                Agent2API 完成账号登录后，模型目录会自动出现在「模型」页。
+              </p>
+              <div className={styles.toolbar} style={{ marginTop: 12 }}>
+                <button
+                  type="button"
+                  className="c2a-btn"
+                  disabled={busy === "connection-test"}
+                  onClick={() => void testConnection()}
+                >
+                  {busy === "connection-test" ? "测试中…" : "测试连接"}
+                </button>
+                <button type="button" className="c2a-btn c2a-btn--ghost" onClick={() => void load()}>
+                  刷新
+                </button>
+              </div>
+              {connectionTest !== null ? (
+                <div className={styles.loginBox} style={{ marginTop: 10 }}>
+                  <div>
+                    连接测试{" "}
+                    <span className={connectionTest.ok ? styles.badgeOk : styles.badgeBad}>
+                      {connectionTest.ok ? "连接成功" : "连接失败"}
+                    </span>
+                  </div>
+                  <span className={styles.hint}>{connectionTest.message}</span>
+                </div>
+              ) : null}
+            </section>
+          ) : (
+            <ParallelAccounts
+              channel={ui}
+              accounts={accounts}
+              busy={busy}
+              selectedId={selectedId}
+              rotating={rotatingNow}
+              onSelect={(id) =>
+                void run(`select:${id}`, async () => {
+                  const result = await api.selectAccount(id)
+                  return result.selectedId ? "已将该账号设为当前（已停止轮换）" : "已更新当前账号"
+                })
+              }
+              onLogin={() => setLoginOpen(true)}
+              onRefresh={(id) =>
+                void run(`refresh:${id}`, async () => {
+                  await api.refreshAccount(id)
+                  return "已刷新账号"
+                })
+              }
+              onTest={(id) =>
+                void run(`test:${id}`, async () => {
+                  const result = await api.testAccount(id)
+                  return result.ok
+                    ? `探活通过（${result.latencyMs ?? 0}ms）${result.reply ? `：${String(result.reply)}` : ""}`
+                    : "探活失败"
+                })
+              }
+              onCheckin={(id) =>
+                void run(`checkin:${id}`, async () => {
+                  const result = await api.checkinAccount(id)
+                  return String(result.message ?? "签到操作完成")
+                })
+              }
+              onCheckinAll={() =>
+                void run("checkin-all", async () => {
+                  const { results } = await api.checkinAll()
+                  const done = results.filter((item) => item?.state === "done").length
+                  const rest = results.length - done
+                  return `全部签到完成：成功 ${done} 个${rest > 0 ? `，未完成 ${rest} 个` : ""}`
+                })
+              }
+              onToggle={(id, enabled) =>
+                void run(`toggle:${id}`, async () => {
+                  await api.updateAccount(id, { enabled })
+                  return enabled ? "账号已启用" : "账号已停用"
+                })
+              }
+              onRemove={(id) =>
+                void run(`remove:${id}`, async () => {
+                  await api.removeAccount(id)
+                  return "账号已删除"
+                })
+              }
+              onRename={(id, name) =>
+                void run(`rename:${id}`, async () => {
+                  await api.updateAccount(id, { name })
+                  return "账号已改名"
+                })
+              }
+              onExport={() => void run("export", async () => void (await doExport()))}
+              onImportFile={(file, mode) =>
+                void run("import-file", async () => {
+                  const text = await file.text()
+                  const bundle = JSON.parse(text)
+                  const result = await api.importBundle(bundle, mode)
+                  return `备份导入完成：导入 ${Number(result.imported ?? 0)} 个，跳过 ${Number(result.skipped ?? 0)} 个`
+                })
+              }
+            />
+          ))}
 
         {tab === "models" && (
           <ParallelModels
@@ -755,6 +942,53 @@ export function ParallelPanel({ channel }: { channel: string }) {
                       />
                     </label>
                   ) : null}
+                  {ui.settings.includes("keepaliveEnabled") ? (
+                    <label className={styles.switchRow}>
+                      <input
+                        type="checkbox"
+                        checked={form.keepaliveEnabled === true}
+                        onChange={(event) => patchDraft({ keepaliveEnabled: event.target.checked })}
+                      />
+                      云电脑实例保活（刷新活动信号 + 换票 +
+                      关机自动拉起；默认关闭，仅维持在线时长/积分时开启，高频调用可能触发上游风控）
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("keepaliveRefreshSec") ? (
+                    <label className={styles.field}>
+                      保活间隔（秒，120–7200）
+                      <input
+                        type="number"
+                        min={120}
+                        max={7200}
+                        value={
+                          Number.isFinite(Number(form.keepaliveRefreshSec)) ? Number(form.keepaliveRefreshSec) : 1800
+                        }
+                        onChange={(event) => patchDraft({ keepaliveRefreshSec: Number(event.target.value) })}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("autoRelogin") ? (
+                    <label className={styles.switchRow}>
+                      <input
+                        type="checkbox"
+                        checked={form.autoRelogin === true}
+                        onChange={(event) => patchDraft({ autoRelogin: event.target.checked })}
+                      />
+                      会话失效自动重登（需登录时勾选「记住密码」）
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("gatewayRelayKey") ? (
+                    <label className={styles.field}>
+                      网关 Relay Key（留空使用官方内置值）
+                      <input
+                        type="password"
+                        value={String(form.gatewayRelayKey ?? "")}
+                        autoComplete="new-password"
+                        placeholder="可选：自定义 new-api 网关 key"
+                        onChange={(event) => patchDraft({ gatewayRelayKey: event.target.value })}
+                      />
+                    </label>
+                  ) : null}
                   {ui.settings.includes("autoRefreshMinutes") ? (
                     <label className={styles.field}>
                       自动刷新额度与模型间隔（分钟，0 = 关闭）
@@ -774,8 +1008,39 @@ export function ParallelPanel({ channel }: { channel: string }) {
                         type="number"
                         min={30}
                         max={600}
-                        value={Number.isFinite(Number(form.requestTimeoutSeconds)) ? Number(form.requestTimeoutSeconds) : 120}
+                        value={
+                          Number.isFinite(Number(form.requestTimeoutSeconds)) ? Number(form.requestTimeoutSeconds) : 120
+                        }
                         onChange={(event) => patchDraft({ requestTimeoutSeconds: Number(event.target.value) })}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("baseUrl") ? (
+                    <label className={styles.field}>
+                      Agent2API 地址
+                      <input
+                        type="text"
+                        value={String(form.baseUrl ?? "")}
+                        placeholder="http://127.0.0.1:3065"
+                        onChange={(event) => {
+                          setConnectionTest(null)
+                          patchDraft({ baseUrl: event.target.value })
+                        }}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("apiKey") ? (
+                    <label className={styles.field}>
+                      Agent2API API Key
+                      <input
+                        type="password"
+                        value={String(form.apiKey ?? "")}
+                        autoComplete="new-password"
+                        placeholder="在 Agent2API 中创建的 API Key"
+                        onChange={(event) => {
+                          setConnectionTest(null)
+                          patchDraft({ apiKey: event.target.value })
+                        }}
                       />
                     </label>
                   ) : null}
@@ -788,6 +1053,16 @@ export function ParallelPanel({ channel }: { channel: string }) {
                     >
                       {busy === "settings" ? "保存中…" : "保存设置"}
                     </button>
+                    {ui.bridge ? (
+                      <button
+                        type="button"
+                        className="c2a-btn c2a-btn--ghost"
+                        disabled={busy === "connection-test" || draft === null}
+                        onClick={() => void testConnection()}
+                      >
+                        {busy === "connection-test" ? "测试中…" : "测试连接"}
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="c2a-btn c2a-btn--ghost"
@@ -797,6 +1072,17 @@ export function ParallelPanel({ channel }: { channel: string }) {
                       还原
                     </button>
                   </div>
+                  {connectionTest !== null ? (
+                    <div className={styles.loginBox} style={{ marginTop: 10 }}>
+                      <div>
+                        连接测试{" "}
+                        <span className={connectionTest.ok ? styles.badgeOk : styles.badgeBad}>
+                          {connectionTest.ok ? "连接成功" : "连接失败"}
+                        </span>
+                      </div>
+                      <span className={styles.hint}>{connectionTest.message}</span>
+                    </div>
+                  ) : null}
                   <p className={styles.hint}>
                     {ui.settingsHint ?? "保存后立即生效；账号池与模型目录仍可在对应分页单独刷新。"}
                   </p>

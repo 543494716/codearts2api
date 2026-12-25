@@ -84,6 +84,13 @@ export interface Popup {
   componentType: string
 }
 
+export interface PointsDetailRecord {
+  operation: string
+  reason: string
+  amount: number
+  createTime: string
+}
+
 export interface BetaEligibility {
   canClaim: boolean
   alreadyClaimed: boolean
@@ -144,6 +151,7 @@ export interface AstronApi {
   fetchModelConfigs(session: AstronSession): Promise<{ configs: ModelConfig[]; bearer: string }>
   fetchCatalog(bearer: string): Promise<CatalogModel[]>
   pointsBalance(session: AstronSession): Promise<PointsBalance>
+  pointsDetails(session: AstronSession, startTime: string, endTime: string): Promise<PointsDetailRecord[]>
   membership(session: AstronSession): Promise<Membership>
   pendingPopups(session: AstronSession): Promise<Popup[]>
   completePopup(session: AstronSession, popupId: number, instanceKey: string): Promise<void>

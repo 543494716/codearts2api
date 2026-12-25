@@ -14,6 +14,7 @@ const STATE_LABEL: Record<string, string> = {
   skipped: "已跳过",
   blocked: "不可领取",
   unknown: "待确认",
+  unavailable: "无签到活动",
   error: "失败",
 }
 
@@ -22,6 +23,7 @@ const STATE_TONE: Record<string, "ok" | "warn" | "bad" | "off"> = {
   skipped: "off",
   blocked: "warn",
   unknown: "warn",
+  unavailable: "off",
   error: "bad",
 }
 
@@ -74,12 +76,7 @@ export function ParallelCheckinSection({
           f={`失败 ${summary?.todayError ?? 0} · 跳过/待确认 ${summary?.todaySkipped ?? 0}`}
           tone={(summary?.todayError ?? 0) > 0 ? "warn" : "ok"}
         />
-        <Card
-          k="累计记录"
-          v={summary?.total ?? 0}
-          u="条"
-          f={`覆盖 ${channels.length} 个渠道`}
-        />
+        <Card k="累计记录" v={summary?.total ?? 0} u="条" f={`覆盖 ${channels.length} 个渠道`} />
       </Cards>
       <div className={local.toolbar}>
         <span className={styles.muted}>
@@ -91,12 +88,7 @@ export function ParallelCheckinSection({
               ? "正在加载平行渠道签到记录…"
               : "暂无签到记录"}
         </span>
-        <button
-          type="button"
-          className="c2a-btn c2a-btn--ghost"
-          disabled={loading}
-          onClick={() => void load()}
-        >
+        <button type="button" className="c2a-btn c2a-btn--ghost" disabled={loading} onClick={() => void load()}>
           {loading ? "刷新中…" : "刷新记录"}
         </button>
       </div>
@@ -129,12 +121,7 @@ export function ParallelCheckinSection({
                   </td>
                   <td>{item.accountName || item.accountId || "—"}</td>
                   <td>
-                    <span
-                      className={clsx(
-                        local.mode,
-                        item.mode === "auto" ? local.modeAuto : local.modeManual,
-                      )}
-                    >
+                    <span className={clsx(local.mode, item.mode === "auto" ? local.modeAuto : local.modeManual)}>
                       {item.mode === "auto" ? "自动" : "手动"}
                     </span>
                   </td>

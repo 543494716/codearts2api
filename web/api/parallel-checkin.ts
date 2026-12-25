@@ -8,7 +8,7 @@ export interface ParallelCheckinRecord {
   accountId: string
   accountName: string
   mode: "manual" | "auto"
-  state: "done" | "skipped" | "blocked" | "unknown" | "error"
+  state: "done" | "skipped" | "blocked" | "unknown" | "unavailable" | "error"
   message: string
   points: number | null
 }

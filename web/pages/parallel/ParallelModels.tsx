@@ -41,11 +41,7 @@ export function ParallelModels({ channel, models, endpoint, busy, onRefresh, onT
               <span className={styles.copyLabel}>Base URL</span>
               <code className={styles.mono}>{endpoint?.baseUrl ?? "/v1"}</code>
             </div>
-            <button
-              type="button"
-              className="c2a-btn c2a-btn--ghost"
-              onClick={() => onCopy(endpoint?.baseUrl ?? "/v1")}
-            >
+            <button type="button" className="c2a-btn c2a-btn--ghost" onClick={() => onCopy(endpoint?.baseUrl ?? "/v1")}>
               复制
             </button>
           </div>
@@ -119,7 +115,11 @@ export function ParallelModels({ channel, models, endpoint, busy, onRefresh, onT
         </div>
 
         {models.length === 0 ? (
-          <div className={styles.empty}>目录为空。请先登录账号或点击「刷新模型目录」。</div>
+          <div className={styles.empty}>
+            {channel.bridge
+              ? "目录为空。请确认 Agent2API 已启动并启用 teleagent-agent2api 插件后点击「刷新模型目录」。"
+              : "目录为空。请先登录账号或点击「刷新模型目录」。"}
+          </div>
         ) : (
           <table className={styles.table}>
             <thead>

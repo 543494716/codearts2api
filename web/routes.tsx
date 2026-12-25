@@ -14,6 +14,9 @@ const KroworkCnPage = lazy(() => import("./pages/kroworkcn/index"))
 const KroworkPage = lazy(() => import("./pages/krowork/index"))
 const KbotPage = lazy(() => import("./pages/kbot/index"))
 const Quwork2Page = lazy(() => import("./pages/quwork2/index"))
+const InkstonePage = lazy(() => import("./pages/inkstone/index"))
+const CodarPage = lazy(() => import("./pages/codar/index"))
+const AtomCodePage = lazy(() => import("./pages/atomcode/index"))
 const PluginsPage = lazy(() => import("./pages/plugins/index"))
 
 export const routes: RouteObject[] = [
@@ -29,6 +32,9 @@ export const routes: RouteObject[] = [
   { path: "/krowork", element: <KroworkPage /> },
   { path: "/kbot", element: <KbotPage /> },
   { path: "/quwork2", element: <Quwork2Page /> },
+  { path: "/inkstone", element: <InkstonePage /> },
+  { path: "/codar", element: <CodarPage /> },
+  { path: "/atomcode", element: <AtomCodePage /> },
   { path: "/plugins", element: <PluginsPage /> },
   { path: "/settings", element: <Navigate to="/channels?openSettings=network" replace /> },
   { path: "*", element: <Navigate to="/overview" replace /> },

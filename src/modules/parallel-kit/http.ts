@@ -67,7 +67,11 @@ export function upstreamErrorMessage(response: Response, payload: any, label: st
  * - JSON：解析后把 `model` 改回客户端请求的模型名再返回；
  * - SSE：字节流原样透传（不重排 JSON，保留 usage/工具调用增量）。
  */
-export async function relayOpenAiResponse(res: ServerResponse, upstream: Response, requestedModel: string): Promise<void> {
+export async function relayOpenAiResponse(
+  res: ServerResponse,
+  upstream: Response,
+  requestedModel: string,
+): Promise<void> {
   const contentType = upstream.headers.get("content-type") ?? ""
   if (!upstream.ok) {
     const payload = await readBody(upstream).catch(() => null)
@@ -120,7 +124,11 @@ export function sendOpenAiText(
     })
     return
   }
-  res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive" })
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache",
+    connection: "keep-alive",
+  })
   const chunk = (delta: Record<string, unknown>, finish: string | null) => {
     res.write(
       `data: ${JSON.stringify({

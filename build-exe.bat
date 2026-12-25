@@ -16,13 +16,13 @@ echo  codearts2api  ^> 单文件 exe
 echo  port=%PORT%   bind=%BIND_HOST%   admin key=%ADMIN_KEY%
 echo  用法: build-exe.bat [端口] [管理密钥] [监听地址]
 echo  环境变量: C2A_AUTO_CLOSE=1  占用中的旧 exe 直接关掉，不再询问
-echo            C2A_NO_PAUSE=1    结束时不停顿（脚本/CI 调用本脚本时用）
+echo            C2A_NO_PAUSE=1    exit without pause (for script/CI use)
 echo ==========================================================
 
 echo.
 echo [1/6] 定位工具链
-rem 双击运行时 PATH 往往只有 system32，所以除了 PATH 还要探本地 tools 目录，
-rem 否则会在这一步直接失败、窗口一闪而过。
+rem Double-click runs with PATH=system32 only, so probe the local tools dir too;
+rem otherwise setup fails here and the window closes instantly.
 set "TOOLS_DIR=E:\test\tools"
 
 rem 双击时 PATH 可能连 PowerShell 目录都没有，后面第 5/6 步要用它，先解析绝对路径。
@@ -93,15 +93,39 @@ echo   dist\ + dist-server\ 就绪
 
 echo.
 echo [3/6] 准备运行时依赖
+rem Validate the dependency manifest before reusing build\stage-app\node_modules.
+rem The old script reused it whenever the dir existed, so upgrading deps/upstream
+rem (dsh-providers-hub commit in package.json) still packed the OLD upstream
+rem into the exe (payload lacked qwenwork and other new channels).
+set "STAGE_STALE="
 if exist "build\stage-app\node_modules" (
-  echo   复用 build\stage-app\node_modules
+  if not exist "build\stage-app\package.json" set "STAGE_STALE=1"
+  if not exist "build\stage-app\pnpm-lock.yaml" set "STAGE_STALE=1"
+  fc /b package.json "build\stage-app\package.json" >nul 2>&1 || set "STAGE_STALE=1"
+  if exist "build\stage-app\pnpm-lock.yaml" fc /b pnpm-lock.yaml "build\stage-app\pnpm-lock.yaml" >nul 2>&1 || set "STAGE_STALE=1"
+  if exist "pnpm-workspace.yaml" if exist "build\stage-app\pnpm-workspace.yaml" ( fc /b pnpm-workspace.yaml "build\stage-app\pnpm-workspace.yaml" >nul 2>&1 || set "STAGE_STALE=1" )
+)
+if exist "build\stage-app\node_modules" if not defined STAGE_STALE (
+  echo   复用 build\stage-app\node_modules（依赖清单未变）
   goto :pack
+)
+if exist "build\stage-app\node_modules" (
+  echo   [stale] dependency manifest changed, archiving old build\stage-app\node_modules
+  set "STALE_DIR="
+  for /f %%T in ('%PS_EXE% -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss"') do set "STALE_DIR=node_modules.stale-%%T"
+  if not defined STALE_DIR set "STALE_DIR=node_modules.stale"
+  ren "build\stage-app\node_modules" "!STALE_DIR!" 2>nul
+  if exist "build\stage-app\node_modules" (
+    echo   [x] cannot rename build\stage-app\node_modules ^(in use?^), close the process and retry
+    goto :fail
+  )
+  echo   old node_modules archived as build\stage-app\!STALE_DIR!
 )
 if not defined PNPM_BIN (
   echo   [x] 需要 pnpm 才能在 build\stage-app 安装生产依赖
   goto :fail
 )
-echo   首次打包：在 build\stage-app 安装生产依赖
+echo   在 build\stage-app 安装生产依赖
 if not exist "build\stage-app" md "build\stage-app"
 copy /y package.json "build\stage-app\" >nul
 if exist pnpm-lock.yaml copy /y pnpm-lock.yaml "build\stage-app\" >nul
@@ -114,9 +138,9 @@ popd
 if not "!RC!"=="0" goto :fail
 
 :pack
-rem 内置 pnpm：插件安装器 spawn 的是随程序分发的 pnpm。
-rem 载荷只收 build\stage-app\node_modules，所以这里把 vendor\pnpm 复制进去；
-rem 运行期按 node_modules/pnpm/bin/pnpm.cjs 定位（见 src/modules/plugin-market）。
+rem Bundled pnpm: the plugin installer spawns the pnpm shipped with the payload.
+rem Payload only takes build\stage-app\node_modules, so copy vendor\pnpm into it.
+rem Runtime locates it at node_modules/pnpm/bin/pnpm.cjs (see src/modules/plugin-market).
 if exist "build\stage-app\node_modules\pnpm\bin\pnpm.cjs" (
   echo   载荷已含内置 pnpm
 ) else if exist "vendor\pnpm\bin\pnpm.cjs" (
@@ -175,6 +199,7 @@ rem ── 子过程 ───────────────────�
 tasklist /fi "imagename eq %APP_NAME%.exe" 2>nul | find /i "%APP_NAME%.exe" >nul
 if errorlevel 1 (
   echo   没有在运行
+  call :stop_runtime_node
   exit /b 0
 )
 set "RUNNING_PID="
@@ -193,7 +218,10 @@ if /i "%ANSWER%"=="n" (
 )
 
 :cr_kill
-taskkill /f /im "%APP_NAME%.exe" >nul 2>&1
+rem /t kills the whole process tree (including the embedded runtime\node.exe).
+rem The old script only killed the exe, leaving node.exe holding port 8080 and
+rem files under runtime\, so the next exe failed to extract ("runtime extraction failed").
+taskkill /f /t /im "%APP_NAME%.exe" >nul 2>&1
 rem 等句柄真正释放，否则紧接着写 exe 仍会被拒。
 for /l %%N in (1,1,20) do (
   tasklist /fi "imagename eq %APP_NAME%.exe" 2>nul | find /i "%APP_NAME%.exe" >nul
@@ -204,6 +232,15 @@ echo   [!] 20 秒后 %APP_NAME%.exe 仍在运行，请手动结束后重跑。
 exit /b 1
 :cr_gone
 echo   已关闭
+call :stop_runtime_node
+exit /b 0
+
+:stop_runtime_node
+rem Fallback: even if the exe is already gone (killed earlier), stop any leftover
+rem runtime\node.exe first; it holds runtime\ files (node.exe etc. cannot be overwritten)
+rem and port 8080.
+if not exist "build\stop-runtime-node.ps1" exit /b 0
+call "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "build\stop-runtime-node.ps1"
 exit /b 0
 
 :pause_if_needed

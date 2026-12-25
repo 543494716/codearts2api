@@ -13,8 +13,18 @@ import type { ServerResponse } from "node:http"
 import { createChannelRouter } from "../parallel-kit/channel-router.ts"
 import { loadOrCreateSecretKey, openJson, seal } from "../parallel-kit/crypto.ts"
 import { fail, errorMessage, fetchWithTimeout, readBody, sendOpenAiText, writeJson } from "../parallel-kit/http.ts"
+import { createDailyModelCheck } from "../parallel-kit/model-check.ts"
 import { ChannelStore, type StoredAccount } from "../parallel-kit/store.ts"
-import { cdpEvaluate, freePort, killTree, launchBrowser, randomId, sleep, wsgDecrypt, wsgEncrypt } from "../parallel-kit/index.ts"
+import {
+  cdpEvaluate,
+  freePort,
+  killTree,
+  launchBrowser,
+  randomId,
+  sleep,
+  wsgDecrypt,
+  wsgEncrypt,
+} from "../parallel-kit/index.ts"
 import type { ParallelChannel, ParallelService } from "../parallel-kit/types.ts"
 
 const PREFIX = "KBot"
@@ -91,7 +101,14 @@ function signedHeaders(creds: KbotCreds, sign: string, timestamp: string, accept
   }
 }
 
-function signRequest(method: string, path: string, creds: KbotCreds, requestId: string, bodyText: string, timestamp = Date.now()) {
+function signRequest(
+  method: string,
+  path: string,
+  creds: KbotCreds,
+  requestId: string,
+  bodyText: string,
+  timestamp = Date.now(),
+) {
   const text = `${method.toUpperCase()}:${path}:${creds.utdId}:${BIZ_ID}:${requestId}:${bodyText}`
   return { sign: kbotSignText(KBOT_SECRET, text, timestamp), timestamp: String(timestamp), text }
 }
@@ -128,7 +145,10 @@ export function readLocalQuarkAccount(userDataDir = localQuarkUserData()): Parti
     } catch {
       continue
     }
-    const logFile = files.filter((name) => /\.log$/.test(name)).sort().pop()
+    const logFile = files
+      .filter((name) => /\.log$/.test(name))
+      .sort()
+      .pop()
     if (!logFile) continue
     let text = ""
     try {
@@ -199,10 +219,16 @@ export async function harvestQuarkKernel(userDataDir = localQuarkUserData()): Pr
     ],
     cdpPort: port,
     timeoutMs: 30_000,
+    visible: true,
   })
   try {
-    const value = await cdpEvaluate(port, HARVEST_SCRIPT, { urlPattern: /kbot\.quark\.cn/, timeoutMs: 60_000, intervalMs: 1500 })
-    if (!value || !value.kps_wg || !value.sign_wg) throw fail("采不到夸克签名凭据，请确认夸克已登录 KBot 且完全退出", 400)
+    const value = await cdpEvaluate(port, HARVEST_SCRIPT, {
+      urlPattern: /kbot\.quark\.cn/,
+      timeoutMs: 60_000,
+      intervalMs: 1500,
+    })
+    if (!value || !value.kps_wg || !value.sign_wg)
+      throw fail("采不到夸克签名凭据，请确认夸克已登录 KBot 且完全退出", 400)
     return {
       nickname: String(value.nickname ?? ""),
       userId: String(value.userId ?? ""),
@@ -342,10 +368,15 @@ export function buildKbotMessages(
   if (tools.length > 0 && toolChoice !== "none") {
     const lines = [
       "你可以在回答中调用外部工具。可用工具（JSON Schema）：",
-      JSON.stringify(tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }))),
+      JSON.stringify(
+        tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters })),
+      ),
       "当需要使用工具时，只输出一个 JSON 对象（不要使用 Markdown 代码块，也不要输出额外解释），格式：",
       '{"tool_calls":[{"name":"工具名","arguments":{...}}]}',
+      "所有参数必须严格放在 arguments 对象里（不要平铺到调用对象外层，也不要用 args/parameters 等其他键名），键名与 JSON Schema 保持一致，必填参数不得省略。",
+      '字符串值必须按 JSON 规则转义：双引号写成 \\"、换行写成 \\n、制表符写成 \\t；输出的 JSON 必须括号完整闭合。',
       "不要使用 <tool_call>、<function>、<arg_value>、<｜DSML｜invoke> 等任何 XML 标签或键值对文本描述工具调用。",
+      "不要输出「调用工具 工具名({...})」「工具名({...})」这类函数调用文本，必须使用上面的 JSON 对象格式。",
       "可以一次调用多个工具；不需要调用工具时直接给出正常文本回答。",
       "收到【工具结果】消息后，请基于工具结果继续回答。",
     ]
@@ -366,6 +397,164 @@ function tryParseJsonText(text: string): any {
   }
 }
 
+/** 温和修复模型输出的畸形 JSON：字符串内裸换行/制表符、尾逗号、缺失的闭合括号。 */
+function kbRepairJsonText(source: string): string {
+  let out = ""
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i]
+    if (inString) {
+      if (escaped) {
+        out += ch
+        escaped = false
+        continue
+      }
+      if (ch === "\\") {
+        out += ch
+        escaped = true
+        continue
+      }
+      if (ch === '"') {
+        inString = false
+        out += ch
+        continue
+      }
+      if (ch === "\n") {
+        out += "\\n"
+        continue
+      }
+      if (ch === "\r") {
+        out += "\\r"
+        continue
+      }
+      if (ch === "\t") {
+        out += "\\t"
+        continue
+      }
+      if (ch.charCodeAt(0) < 0x20) {
+        out += `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`
+        continue
+      }
+      out += ch
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      out += ch
+      continue
+    }
+    if (ch === ",") {
+      let j = i + 1
+      while (j < source.length && /\s/.test(source[j])) j += 1
+      if (source[j] === "}" || source[j] === "]") continue
+      out += ch
+      continue
+    }
+    out += ch
+  }
+  if (inString) out += '"'
+  const stack: string[] = []
+  let inStr = false
+  let esc = false
+  for (let i = 0; i < out.length; i += 1) {
+    const ch = out[i]
+    if (inStr) {
+      if (esc) {
+        esc = false
+        continue
+      }
+      if (ch === "\\") {
+        esc = true
+        continue
+      }
+      if (ch === '"') inStr = false
+      continue
+    }
+    if (ch === '"') {
+      inStr = true
+      continue
+    }
+    if (ch === "{" || ch === "[") stack.push(ch)
+    else if (ch === "}" || ch === "]") stack.pop()
+  }
+  for (let i = stack.length - 1; i >= 0; i -= 1) out += stack[i] === "{" ? "}" : "]"
+  return out
+}
+
+/** 宽松解析 JSON：先直接解析，失败则修复后再试；截断严重时回退到最后一个逗号/括号处截断闭合。 */
+function tryParseJsonLoose(text: string): any {
+  const source = text.trim()
+  if (source === "") return undefined
+  const direct = tryParseJsonText(source)
+  if (direct !== undefined) return direct
+  const repaired = kbRepairJsonText(source)
+  const parsed = tryParseJsonText(repaired)
+  if (parsed !== undefined) return parsed
+  let cut = repaired.length
+  while (cut > 1) {
+    const head = repaired.slice(0, cut)
+    const closed = kbRepairJsonText(head.replace(/[,:\s]+$/, ""))
+    const value = tryParseJsonText(closed)
+    if (value !== undefined) return value
+    const comma = head.lastIndexOf(",")
+    const brace = Math.max(head.lastIndexOf("{"), head.lastIndexOf("["))
+    cut = Math.max(comma, brace)
+    if (cut <= 0) break
+  }
+  return undefined
+}
+
+/** 从文本里提取所有可能的 JSON 对象/数组片段（按括号配对，末段未闭合时取到文本结尾）。 */
+function kbJsonCandidates(text: string): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (candidate: string) => {
+    const value = candidate.trim()
+    if (value === "" || seen.has(value)) return
+    seen.add(value)
+    out.push(value)
+  }
+  push(text)
+  for (let start = 0; start < text.length; start += 1) {
+    const ch = text[start]
+    if (ch !== "{" && ch !== "[") continue
+    let depth = 0
+    let inString = false
+    let escaped = false
+    let end = -1
+    for (let i = start; i < text.length; i += 1) {
+      const c = text[i]
+      if (inString) {
+        if (escaped) {
+          escaped = false
+          continue
+        }
+        if (c === "\\") {
+          escaped = true
+          continue
+        }
+        if (c === '"') inString = false
+        continue
+      }
+      if (c === '"') {
+        inString = true
+        continue
+      }
+      if (c === "{" || c === "[") depth += 1
+      else if (c === "}" || c === "]") {
+        depth -= 1
+        if (depth === 0) {
+          end = i
+          break
+        }
+      }
+    }
+    push(end >= 0 ? text.slice(start, end + 1) : text.slice(start))
+  }
+  return out
+}
+
 function kbCallId(): string {
   return `call_${randomUUID().replaceAll("-", "").slice(0, 24)}`
 }
@@ -376,13 +565,42 @@ function kbArgsText(args: unknown): string {
   if (typeof args === "string") {
     const argsTrim = args.trim()
     if (argsTrim !== "") {
-      const parsedArgs = tryParseJsonText(argsTrim)
-      argsText = parsedArgs !== undefined ? JSON.stringify(parsedArgs) : JSON.stringify({ input: args })
+      const parsedArgs = tryParseJsonLoose(argsTrim)
+      argsText =
+        isRecord(parsedArgs) || Array.isArray(parsedArgs) ? JSON.stringify(parsedArgs) : JSON.stringify({ input: args })
     }
+  } else if (Array.isArray(args)) {
+    argsText = JSON.stringify(args)
+  } else if (isRecord(args)) {
+    argsText = JSON.stringify(args)
   } else if (args !== undefined && args !== null) {
     argsText = JSON.stringify(args)
   }
   return argsText
+}
+
+/** 取工具调用条目的参数：兼容 arguments/args/parameters/params/input，也兼容把参数扁平放在调用对象上的写法。 */
+function kbArgsOfCall(item: Record<string, any>, fn: Record<string, any>): unknown {
+  for (const source of [fn, item]) {
+    for (const key of ["arguments", "args", "parameters", "params", "input"]) {
+      const value = source[key]
+      if (value !== undefined && value !== null) return value
+    }
+  }
+  const metaKeys = new Set(["name", "id", "type", "function", "tool_call_id", "index", "thought", "reasoning"])
+  const rest: Record<string, any> = {}
+  for (const [key, value] of Object.entries(fn)) {
+    if (metaKeys.has(key)) continue
+    rest[key] = value
+  }
+  if (isRecord(item.function)) {
+    for (const [key, value] of Object.entries(item)) {
+      if (metaKeys.has(key) || Object.prototype.hasOwnProperty.call(rest, key)) continue
+      rest[key] = value
+    }
+  }
+  if (Object.keys(rest).length > 0) return rest
+  return {}
 }
 
 /** 把 JSON 结构里的工具调用条目归一化为 OpenAI tool_calls；只接受 tools 里声明过的工具名。 */
@@ -407,17 +625,14 @@ function kbCallsFromParsed(parsed: any, known: Set<string>): KbotToolCall[] {
     const fn = isRecord(item.function) ? item.function : item
     const name = typeof fn.name === "string" ? fn.name.trim() : ""
     if (name === "" || !known.has(name)) continue
-    const args = fn.arguments ?? fn.parameters ?? fn.input ?? {}
-    calls.push({ id: kbCallId(), type: "function", function: { name, arguments: kbArgsText(args) } })
+    calls.push({ id: kbCallId(), type: "function", function: { name, arguments: kbArgsText(kbArgsOfCall(item, fn)) } })
   }
   return calls
 }
 
 /** 宽松解析 `key:value` / `key=value` 形式的参数文本（模型偶尔不走 JSON，而输出扁平键值对）。 */
 function kbLooseArgs(text: string): Record<string, any> {
-  const source = text
-    .replace(/<\/?(?:arg_value|arg|arguments?|parameter|param)[^>]*>/gi, " ")
-    .trim()
+  const source = text.replace(/<\/?(?:arg_value|arg|arguments?|parameter|param)[^>]*>/gi, " ").trim()
   const args: Record<string, any> = {}
   let i = 0
   const n = source.length
@@ -457,8 +672,7 @@ function kbLooseArgs(text: string): Record<string, any> {
         i += 1
       }
       const chunk = source.slice(start, i)
-      const parsed =
-        tryParseJsonText(chunk) ?? tryParseJsonText(chunk.replace(/'/g, '"').replace(/,\s*([\]}])/g, "$1"))
+      const parsed = tryParseJsonText(chunk) ?? tryParseJsonText(chunk.replace(/'/g, '"').replace(/,\s*([\]}])/g, "$1"))
       return parsed !== undefined ? parsed : chunk
     }
     if (ch === '"' || ch === "'") {
@@ -509,11 +723,11 @@ function kbLooseArgs(text: string): Record<string, any> {
 function kbXmlToolCall(body: string, attrName: string, known: Set<string>): KbotToolCall[] {
   const jsonBody = body.replace(/<\/?[a-zA-Z_][^>]*>/g, " ").trim()
   if (jsonBody.startsWith("{") || jsonBody.startsWith("[")) {
-    const calls = kbCallsFromParsed(tryParseJsonText(jsonBody), known)
+    const calls = kbCallsFromParsed(tryParseJsonLoose(jsonBody), known)
     if (calls.length > 0) return calls
     // <tool_call name="工具名">{"city":"北京"}</tool_call>：属性给了工具名，标签体只是参数对象
     if (attrName !== "" && known.has(attrName)) {
-      const parsedBody = tryParseJsonText(jsonBody)
+      const parsedBody = tryParseJsonLoose(jsonBody)
       if (isRecord(parsedBody)) {
         return [
           {
@@ -525,9 +739,7 @@ function kbXmlToolCall(body: string, attrName: string, known: Set<string>): Kbot
       }
     }
   }
-  const looseBody = body
-    .replace(/<\/?(?:arg_value|arg|arguments?|parameter|param|tool_call)[^>]*>/gi, " ")
-    .trim()
+  const looseBody = body.replace(/<\/?(?:arg_value|arg|arguments?|parameter|param|tool_call)[^>]*>/gi, " ").trim()
   const head = /^["'`]?([A-Za-z_][\w.\-:]*)["'`]?/.exec(looseBody)
   const name = (attrName || head?.[1] || "").trim()
   if (name === "" || !known.has(name)) return []
@@ -535,11 +747,97 @@ function kbXmlToolCall(body: string, attrName: string, known: Set<string>): Kbot
   return [{ id: kbCallId(), type: "function", function: { name, arguments: JSON.stringify(kbLooseArgs(rest)) } }]
 }
 
+/** 按区间删除文本片段（区间来自解析阶段，保持剩余正文顺序）。 */
+function kbStripSpans(text: string, spans: [number, number][]): string {
+  if (spans.length === 0) return text
+  const sorted = [...spans].sort((a, b) => a[0] - b[0])
+  let out = ""
+  let cursor = 0
+  for (const [start, end] of sorted) {
+    if (start > cursor) out += text.slice(cursor, start)
+    cursor = Math.max(cursor, end)
+  }
+  out += text.slice(cursor)
+  return out
+}
+
+/** 解析「调用工具 名称({...})」「名称({...})」这类函数调用文本：模型偶尔绕过约定的 JSON 信封直接写函数调用。 */
+function kbParenToolCalls(text: string, known: Set<string>): { calls: KbotToolCall[]; spans: [number, number][] } {
+  const calls: KbotToolCall[] = []
+  const spans: [number, number][] = []
+  const directives =
+    /(?:调用工具|工具调用|调用函数|函数调用|使用工具|调用|use\s+tool|call\s+tool|tool\s*call|invoke)\s*[:：]?\s*$/i
+  const names = [...known].sort((a, b) => b.length - a.length)
+  for (const name of names) {
+    let from = 0
+    while (from < text.length) {
+      const index = text.indexOf(name, from)
+      if (index < 0) break
+      from = index + name.length
+      if (/[A-Za-z0-9_-]/.test(text[index - 1] ?? "")) continue
+      if (spans.some(([start, end]) => index >= start && index < end)) continue
+      let cursor = index + name.length
+      while (cursor < text.length && /[ \t]/.test(text[cursor])) cursor += 1
+      const open = text[cursor]
+      if (open !== "(" && open !== "（") continue
+      const close = open === "（" ? "）" : ")"
+      let depth = 0
+      let inString = false
+      let quote = ""
+      let end = -1
+      for (let i = cursor; i < text.length; i += 1) {
+        const ch = text[i]
+        if (inString) {
+          if (ch === "\\") {
+            i += 1
+            continue
+          }
+          if (ch === quote) inString = false
+          continue
+        }
+        if (ch === '"' || ch === "'") {
+          inString = true
+          quote = ch
+          continue
+        }
+        if (ch === "(" || ch === "（") depth += 1
+        else if (ch === ")" || ch === "）") {
+          depth -= 1
+          if (depth === 0) {
+            end = i
+            break
+          }
+        }
+      }
+      if (end < 0) continue
+      const inner = text.slice(cursor + 1, end).trim()
+      let args: unknown = {}
+      if (inner !== "") {
+        const parsed = tryParseJsonLoose(inner)
+        if (parsed !== undefined) args = parsed
+        else {
+          const loose = kbLooseArgs(inner)
+          if (Object.keys(loose).length === 0) continue
+          args = loose
+        }
+      }
+      calls.push({ id: kbCallId(), type: "function", function: { name, arguments: kbArgsText(args) } })
+      let start = index
+      const directive = directives.exec(text.slice(0, index))
+      if (directive) start = index - directive[0].length
+      let stop = end + 1
+      while (stop < text.length && (text[stop] === " " || text[stop] === "\t")) stop += 1
+      if (stop < text.length && /[:：;；,，。.]/.test(text[stop])) stop += 1
+      spans.push([start, stop])
+    }
+  }
+  const ordered = spans.map((span, index) => ({ span, call: calls[index] })).sort((a, b) => a.span[0] - b.span[0])
+  return { calls: ordered.map((entry) => entry.call), spans: ordered.map((entry) => entry.span) }
+}
+
 /** 把 DeepSeek DSML 标记（`<｜DSML｜ invoke ...>`）归一化成普通 XML 标签，复用下方解析逻辑。 */
 function normalizeKbotMarkup(text: string): string {
-  return text
-    .replace(/<\/\s*[｜|]\s*DSML\s*[｜|]\s*/gi, "</")
-    .replace(/<\s*[｜|]\s*DSML\s*[｜|]\s*/gi, "<")
+  return text.replace(/<\/\s*[｜|]\s*DSML\s*[｜|]\s*/gi, "</").replace(/<\s*[｜|]\s*DSML\s*[｜|]\s*/gi, "<")
 }
 
 /** 从模型回复里提取工具调用；支持约定的 JSON、XML 风格标签与 DSML 标记，不匹配时按普通文本返回。 */
@@ -552,15 +850,9 @@ export function parseKbotToolCalls(reply: string, tools: KbotToolSpec[]): { cont
   const candidates: string[] = []
   const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)
   if (fence) candidates.push(fence[1].trim())
-  candidates.push(trimmed)
-  const braceStart = trimmed.indexOf("{")
-  const braceEnd = trimmed.lastIndexOf("}")
-  if (braceStart >= 0 && braceEnd > braceStart) candidates.push(trimmed.slice(braceStart, braceEnd + 1))
-  const bracketStart = trimmed.indexOf("[")
-  const bracketEnd = trimmed.lastIndexOf("]")
-  if (bracketStart >= 0 && bracketEnd > bracketStart) candidates.push(trimmed.slice(bracketStart, bracketEnd + 1))
+  candidates.push(...kbJsonCandidates(trimmed))
   for (const candidate of candidates) {
-    const calls = kbCallsFromParsed(tryParseJsonText(candidate), known)
+    const calls = kbCallsFromParsed(tryParseJsonLoose(candidate), known)
     if (calls.length === 0) continue
     let content = normalized
     if (fence && candidate === fence[1].trim()) content = normalized.replace(fence[0], "")
@@ -569,37 +861,62 @@ export function parseKbotToolCalls(reply: string, tools: KbotToolSpec[]): { cont
   }
   // XML 风格：<tool_call>ToolSearch queries:["web_search"] top_k:1</tool_call>
   const xmlCalls: KbotToolCall[] = []
-  let xmlContent = normalized.replace(/<tool_call\b([^>]*)>([\s\S]*?)(?:<\/tool_call>|$)/gi, (match, attrs: string, body: string) => {
-    const attrName = /\bname\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1] ?? ""
-    const calls = kbXmlToolCall(body, attrName, known)
-    if (calls.length === 0) return match
-    xmlCalls.push(...calls)
-    return ""
-  })
+  let xmlContent = normalized.replace(
+    /<tool_call\b([^>]*)>([\s\S]*?)(?:<\/tool_call>|$)/gi,
+    (match, attrs: string, body: string) => {
+      const attrName = /\bname\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1] ?? ""
+      const calls = kbXmlToolCall(body, attrName, known)
+      if (calls.length === 0) return match
+      xmlCalls.push(...calls)
+      return ""
+    },
+  )
   if (xmlCalls.length === 0) {
     // <invoke name="x"><parameter name="a">v</parameter></invoke>
-    xmlContent = normalized.replace(/<invoke\b([^>]*)>([\s\S]*?)(?:<\/invoke>|$)/gi, (match, attrs: string, body: string) => {
-      const attrName = /\bname\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1]?.trim() ?? ""
-      if (attrName === "" || !known.has(attrName)) return match
-      const params: Record<string, any> = {}
-      const paramRe = /<(?:parameter|param|arg_value)\b([^>]*)>([\s\S]*?)<\/(?:parameter|param|arg_value)>/gi
-      let m: RegExpExecArray | null
-      while ((m = paramRe.exec(body))) {
-        const key = /\bname\s*=\s*["']([^"']+)["']/i.exec(m[1])?.[1]?.trim() ?? ""
-        if (key === "") continue
-        const valueText = m[2].trim()
-        params[key] = tryParseJsonText(valueText) ?? valueText
-      }
-      if (Object.keys(params).length === 0) Object.assign(params, kbLooseArgs(body))
-      xmlCalls.push({ id: kbCallId(), type: "function", function: { name: attrName, arguments: JSON.stringify(params) } })
-      return ""
-    })
+    xmlContent = normalized.replace(
+      /<invoke\b([^>]*)>([\s\S]*?)(?:<\/invoke>|$)/gi,
+      (match, attrs: string, body: string) => {
+        const attrName = /\bname\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1]?.trim() ?? ""
+        if (attrName === "" || !known.has(attrName)) return match
+        const params: Record<string, any> = {}
+        const paramRe = /<(?:parameter|param|arg_value)\b([^>]*)>([\s\S]*?)<\/(?:parameter|param|arg_value)>/gi
+        let m: RegExpExecArray | null
+        while ((m = paramRe.exec(body))) {
+          const key = /\bname\s*=\s*["']([^"']+)["']/i.exec(m[1])?.[1]?.trim() ?? ""
+          if (key === "") continue
+          const valueText = m[2].trim()
+          params[key] = tryParseJsonText(valueText) ?? valueText
+        }
+        if (Object.keys(params).length === 0) Object.assign(params, kbLooseArgs(body))
+        xmlCalls.push({
+          id: kbCallId(),
+          type: "function",
+          function: { name: attrName, arguments: JSON.stringify(params) },
+        })
+        return ""
+      },
+    )
     if (xmlCalls.length > 0) {
       xmlContent = xmlContent.replace(/<\/?(?:function_calls|function_call|calls)\s*>/gi, "")
     }
   }
   if (xmlCalls.length > 0) {
-    return { content: xmlContent.replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n").trim(), calls: xmlCalls }
+    return {
+      content: xmlContent
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n{2,}/g, "\n")
+        .trim(),
+      calls: xmlCalls,
+    }
+  }
+  // 函数调用文本：调用工具 write_to_file({...})
+  const paren = kbParenToolCalls(normalized, known)
+  if (paren.calls.length > 0) {
+    const rest = kbStripSpans(normalized, paren.spans)
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{2,}/g, "\n")
+      .trim()
+    return { content: rest, calls: paren.calls }
   }
   return { content: raw, calls: [] }
 }
@@ -675,7 +992,10 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
     )
     const payload = await readBody(response)
     if (!response.ok || payload?.success === false) {
-      throw fail(`KBot 模型目录失败：${payload?.errorMsg ?? payload?.msg ?? `HTTP ${response.status}`}`, response.status === 401 || payload?.errorCode ? 401 : 502)
+      throw fail(
+        `KBot 模型目录失败：${payload?.errorMsg ?? payload?.msg ?? `HTTP ${response.status}`}`,
+        response.status === 401 || payload?.errorCode ? 401 : 502,
+      )
     }
     const rows = Array.isArray(payload?.data?.models) ? payload.data.models : []
     const out: KbotModel[] = []
@@ -683,7 +1003,11 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
       if (!row || row.show === false) continue
       const rawId = String(row.model ?? row.id ?? "").trim()
       if (!rawId || rawId === "qwen3p8-27b-browser-agent") continue
-      out.push({ rawId, name: String(row.name ?? rawId), contextWindow: Number(row.contextWindow ?? row.context_window ?? 0) || 0 })
+      out.push({
+        rawId,
+        name: String(row.name ?? rawId),
+        contextWindow: Number(row.contextWindow ?? row.context_window ?? 0) || 0,
+      })
     }
     return out
   }
@@ -790,10 +1114,18 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
       updatedAt: Date.now(),
     }
     const index = store.state.accounts.findIndex(
-      (item) => item.id === id || (creds.userId !== "" && item.meta?.userId === creds.userId) || (creds.userId === "" && item.meta?.utdId === creds.utdId),
+      (item) =>
+        item.id === id ||
+        (creds.userId !== "" && item.meta?.userId === creds.userId) ||
+        (creds.userId === "" && item.meta?.utdId === creds.utdId),
     )
     if (index === -1) store.state.accounts.push(account)
-    else store.state.accounts[index] = { ...account, id: store.state.accounts[index].id, createdAt: store.state.accounts[index].createdAt }
+    else
+      store.state.accounts[index] = {
+        ...account,
+        id: store.state.accounts[index].id,
+        createdAt: store.state.accounts[index].createdAt,
+      }
     store.touch()
     return index === -1 ? account : store.state.accounts[index]
   }
@@ -818,7 +1150,11 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
     }
   }
 
-  function buildChatMessages(messages: unknown, tools: KbotToolSpec[] = [], toolChoice?: unknown): { role: string; content: string }[] {
+  function buildChatMessages(
+    messages: unknown,
+    tools: KbotToolSpec[] = [],
+    toolChoice?: unknown,
+  ): { role: string; content: string }[] {
     return buildKbotMessages(messages, tools, toolChoice)
   }
 
@@ -827,7 +1163,13 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
     return (Number.isFinite(seconds) && seconds >= 30 ? seconds : 120) * 1000
   }
 
-  async function runChat(creds: KbotCreds, rawModel: string, messages: { role: string; content: string }[], onDelta: (delta: string) => void, signal?: AbortSignal): Promise<{ usage: any }> {
+  async function runChat(
+    creds: KbotCreds,
+    rawModel: string,
+    messages: { role: string; content: string }[],
+    onDelta: (delta: string) => void,
+    signal?: AbortSignal,
+  ): Promise<{ usage: any }> {
     const requestId = randomUUID()
     const body: Record<string, any> = {
       model: rawModel,
@@ -905,7 +1247,29 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
     return { usage }
   }
 
+  /**
+   * 每日模型名校验：每天首次对话时刷新一次上游模型目录；模型名对不上目录直接回 400。
+   */
+  const modelCheck = createDailyModelCheck({
+    bare: (requested) => (requested.startsWith(`${PREFIX}/`) ? requested.slice(PREFIX.length + 1) : requested),
+    names: () => getCatalog().map((model) => model.rawId),
+    refresh: async () => {
+      const models = await listModels(accountCreds(pickAccount()))
+      setCatalog(models)
+    },
+    lastCheckDay: () =>
+      typeof store.state.extra["lastModelCheckDay"] === "string" ? store.state.extra["lastModelCheckDay"] : undefined,
+    setCheckDay: (day) => {
+      store.state.extra["lastModelCheckDay"] = day
+      store.touch()
+    },
+  })
+
   async function handleChat(res: ServerResponse, body: any, model: string, signal?: AbortSignal): Promise<void> {
+    if (await modelCheck.rejectMismatch(res, model)) {
+      console.warn(`[kbot] 模型名与上游目录不一致：${model}（可用 ${modelCheck.names().length} 个）`)
+      return
+    }
     const raw = model.slice(PREFIX.length + 1)
     let entry = getCatalog().find((item) => item.rawId === raw)
     if (!entry) {
@@ -973,13 +1337,20 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
           }
           return
         }
-        res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive" })
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "keep-alive",
+        })
         let reply = ""
         try {
           const { usage } = await runChat(creds, entry.rawId, messages, (delta) => (reply += delta), signal)
           const parsed = parseKbotToolCalls(reply, toolSpecs)
           if (parsed.calls.length > 0) {
-            writeChunk({ role: "assistant", ...(parsed.content.trim() !== "" ? { content: parsed.content.trim() } : {}) }, null)
+            writeChunk(
+              { role: "assistant", ...(parsed.content.trim() !== "" ? { content: parsed.content.trim() } : {}) },
+              null,
+            )
             writeChunk(
               {
                 tool_calls: parsed.calls.map((call, index) => ({
@@ -1012,7 +1383,11 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
         sendOpenAiText(res, { id, model, content, stream: false, ...(usage ? { usage } : {}) })
         return
       }
-      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive" })
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+      })
       let usage: any = null
       let wroteRole = false
       try {
@@ -1023,9 +1398,13 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
           (delta) => {
             if (!wroteRole) {
               wroteRole = true
-              res.write(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta: { role: "assistant", content: delta }, finish_reason: null }] })}\n\n`)
+              res.write(
+                `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta: { role: "assistant", content: delta }, finish_reason: null }] })}\n\n`,
+              )
             } else {
-              res.write(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] })}\n\n`)
+              res.write(
+                `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] })}\n\n`,
+              )
             }
           },
           signal,
@@ -1036,7 +1415,9 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
         res.end()
         return
       }
-      res.write(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], ...(usage ? { usage } : {}) })}\n\n`)
+      res.write(
+        `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], ...(usage ? { usage } : {}) })}\n\n`,
+      )
       res.write("data: [DONE]\n\n")
       res.end()
     } catch (error) {
@@ -1059,7 +1440,9 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
     const root = raw as Record<string, any>
     const bundle = root.kbot && typeof root.kbot === "object" ? root.kbot : root
     const entries = Array.isArray(bundle.accounts) ? bundle.accounts : []
-    const valid = entries.map((entry: any) => normalizeCreds(entry)).filter((creds: KbotCreds) => creds.kpsWg && creds.signWg && creds.utdId)
+    const valid = entries
+      .map((entry: any) => normalizeCreds(entry))
+      .filter((creds: KbotCreds) => creds.kpsWg && creds.signWg && creds.utdId)
     if (valid.length === 0) throw fail("备份里没有可导入的 KBot 账号", 400)
     let removed = 0
     if (mode === "replace") {
@@ -1071,7 +1454,8 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
     for (const creds of valid) {
       const exists = store.state.accounts.find(
         (account) =>
-          (creds.userId !== "" && account.meta?.userId === creds.userId) || (creds.userId === "" && account.meta?.utdId === creds.utdId),
+          (creds.userId !== "" && account.meta?.userId === creds.userId) ||
+          (creds.userId === "" && account.meta?.utdId === creds.utdId),
       )
       if (exists) {
         if (mode === "merge") {
@@ -1093,7 +1477,10 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
       })
       imported += 1
     }
-    if (store.state.extra.selectedId && !store.state.accounts.some((account) => account.id === store.state.extra.selectedId)) {
+    if (
+      store.state.extra.selectedId &&
+      !store.state.accounts.some((account) => account.id === store.state.extra.selectedId)
+    ) {
       store.state.extra.selectedId = ""
     }
     store.touch()
@@ -1136,7 +1523,10 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
         store.state.settings.autoRefreshMinutes = Math.min(1440, Math.max(0, Math.floor(patch.autoRefreshMinutes)))
       }
       if (typeof patch.requestTimeoutSeconds === "number" && Number.isFinite(patch.requestTimeoutSeconds)) {
-        store.state.settings.requestTimeoutSeconds = Math.min(600, Math.max(30, Math.floor(patch.requestTimeoutSeconds)))
+        store.state.settings.requestTimeoutSeconds = Math.min(
+          600,
+          Math.max(30, Math.floor(patch.requestTimeoutSeconds)),
+        )
       }
       store.touch()
       return store.state.settings
@@ -1149,13 +1539,16 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
       if (!creds.kpsWg || !creds.signWg || !creds.utdId) {
         throw fail("请提供完整的夸克 KBot 凭据（kps_wg / sign_wg / utdId 必填）", 400)
       }
-      const existing = store.state.accounts.find((account) => creds.userId !== "" && account.meta?.userId === creds.userId)
+      const existing = store.state.accounts.find(
+        (account) => creds.userId !== "" && account.meta?.userId === creds.userId,
+      )
       const account = saveAccount(creds, String(body.name ?? ""), existing)
       await refreshAccountData(account).catch(() => undefined)
       return publicAccount(account)
     },
     async importLocal(body) {
-      const configured = typeof store.state.settings.userDataDir === "string" ? store.state.settings.userDataDir.trim() : ""
+      const configured =
+        typeof store.state.settings.userDataDir === "string" ? store.state.settings.userDataDir.trim() : ""
       const userDataDir =
         typeof body.userDataDir === "string" && body.userDataDir.trim() !== ""
           ? body.userDataDir.trim()
@@ -1182,7 +1575,9 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
       }
       if (!creds.kpsWg || !creds.signWg || !creds.vcode) creds = await harvestQuarkKernel(userDataDir)
       const existing = store.state.accounts.find(
-        (account) => (creds.userId !== "" && account.meta?.userId === creds.userId) || (creds.userId === "" && account.meta?.utdId === creds.utdId),
+        (account) =>
+          (creds.userId !== "" && account.meta?.userId === creds.userId) ||
+          (creds.userId === "" && account.meta?.utdId === creds.utdId),
       )
       const account = saveAccount(creds, String(body.name ?? ""), existing)
       await refreshAccountData(account).catch(() => undefined)
@@ -1217,7 +1612,13 @@ export async function createKbot(options: { dataDir: string }): Promise<Parallel
       if (!model) throw fail("请先刷新模型目录", 400)
       const started = Date.now()
       let text = ""
-      await runChat(accountCreds(account), model.rawId, [{ role: "user", content: "Reply OK only." }], (delta) => (text += delta), AbortSignal.timeout(60_000))
+      await runChat(
+        accountCreds(account),
+        model.rawId,
+        [{ role: "user", content: "Reply OK only." }],
+        (delta) => (text += delta),
+        AbortSignal.timeout(60_000),
+      )
       if (!text.trim()) throw fail("KBot 未返回有效文本", 502)
       return { ok: true, model: `${PREFIX}/${model.rawId}`, latencyMs: Date.now() - started, reply: text.slice(0, 80) }
     },

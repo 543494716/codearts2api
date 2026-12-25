@@ -273,6 +273,9 @@ export class StateStore {
 function migrate(raw: State, settings: Settings): State {
   const state: State = { ...emptyState(settings), ...raw }
   state.settings = { ...settings, ...raw.settings }
+  // 旧默认 studioVersion=3.4.4：缺少 clientVersion 语义且版本过低，上游可能不下发每日积分；
+  // 仅迁移仍停留在旧默认值的安装，不覆盖用户显式设置。
+  if (raw.settings?.studioVersion === "3.4.4") state.settings.studioVersion = settings.studioVersion
   // v1 → v2：旧文档里 autoCheckin 的默认值是 false，升级后统一按「默认启用」处理；
   // 用户之后手动关掉不会反复被改回来（版本号已是最新）。
   if (raw.schemaVersion !== SCHEMA_VERSION) state.settings.autoCheckin = true

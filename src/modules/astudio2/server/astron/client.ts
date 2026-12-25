@@ -13,6 +13,7 @@ import {
   type Membership,
   type ModelConfig,
   type PointsBalance,
+  type PointsDetailRecord,
   type Popup,
   type RedeemResult,
   type TenantApp,
@@ -111,6 +112,9 @@ export class AstronClient implements AstronApi {
     return {
       clientType: this.clientType,
       studioVersion: this.studioVersion,
+      // 上游实测（2026-11-30/12-24）：缺少 clientVersion 时 model-manager 只回部分模型，
+      // 网关也可能据此决定是否下发每日积分等权益；取值与 studioVersion 一致。
+      clientVersion: this.studioVersion,
       Accept: "application/json",
       "User-Agent": `AStudio2API/${this.version}`,
     }
@@ -303,7 +307,7 @@ export class AstronClient implements AstronApi {
   }
 
   async initTenantApp(session: AstronSession): Promise<TenantApp> {
-    const result = await this.envelope("POST", "tenant-app/v2/init-app", { session })
+    const result = await this.envelope("POST", "tenant-app/v2/init-app", { session, json: {} })
     const data = isRecord(result.data) ? result.data : {}
     return { banned: booleanField(data["banned"]) }
   }
@@ -437,6 +441,44 @@ export class AstronClient implements AstronApi {
       activityNextExpireTime: stringField(data["activityNextExpireTime"]),
       buyNextExpireTime: stringField(data["buyNextExpireTime"]),
     }
+  }
+
+  /**
+   * 当日积分流水（CREDIT 方向）。上游签到以此确认每日 GRANT 是否真正入账：
+   * GET points/details?pageNum=1&pageSize=20&direction=CREDIT&startTime=YYYY-MM-DD HH:mm:ss&endTime=...
+   */
+  async pointsDetails(session: AstronSession, startTime: string, endTime: string): Promise<PointsDetailRecord[]> {
+    const query = new URLSearchParams({
+      pageNum: "1",
+      pageSize: "20",
+      direction: "CREDIT",
+      startTime,
+      endTime,
+    })
+    const result = await this.envelope("GET", `points/details?${query.toString()}`, { session })
+    const data = result.data
+    // 实测（2026-12-25）上游返回 `{ total, pageNum, pageSize, items: [...] }`；
+    // 同时兼容 records/list/直接数组形态，避免上游字段改名后静默漏判。
+    const rows = Array.isArray(data)
+      ? data
+      : isRecord(data) && Array.isArray(data["items"])
+        ? data["items"]
+        : isRecord(data) && Array.isArray(data["records"])
+          ? data["records"]
+          : isRecord(data) && Array.isArray(data["list"])
+            ? data["list"]
+            : []
+    const records: PointsDetailRecord[] = []
+    for (const row of rows) {
+      if (!isRecord(row)) continue
+      records.push({
+        operation: stringField(row["operation"]),
+        reason: stringField(row["reason"]),
+        amount: numberField(row["amount"]),
+        createTime: stringField(row["createTime"] ?? row["create_time"]),
+      })
+    }
+    return records
   }
 
   async membership(session: AstronSession): Promise<Membership> {

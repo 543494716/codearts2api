@@ -45,6 +45,8 @@ export interface State {
     lastCatalogAt?: number
     lastKeepaliveAt?: number
     lastCheckinDay?: string
+    /** 已完成「每日首次模型名校验」的本地日期（YYYY-MM-DD）。 */
+    lastModelCheckDay?: string
   }
 }
 

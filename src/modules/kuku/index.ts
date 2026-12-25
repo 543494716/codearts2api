@@ -5,12 +5,13 @@ import { join } from "node:path"
 import express, { type NextFunction, type Request, type Response, type Router } from "express"
 
 import { resolvePort } from "../../config/env.ts"
-import { APP_VERSION, KUKU_PREFIX } from "./shared/constants.ts"
+import { createDailyModelCheck } from "../parallel-kit/model-check.ts"
+import { APP_VERSION, KUKU_MODEL_IDS, KUKU_PREFIX } from "./shared/constants.ts"
 import type { AccountPublic, ModelInfo, Settings, SystemInfo } from "./shared/types.ts"
 import { AccountService } from "./server/accounts.ts"
 import { exportBundle, importBundle, type ImportMode } from "./server/backup.ts"
 import { BrowserLogin } from "./server/browser-login.ts"
-import { CatalogService } from "./server/catalog.ts"
+import { CatalogService, stripPrefix } from "./server/catalog.ts"
 import { CheckinService } from "./server/checkin.ts"
 import { defaultConfig, defaultSettings, type AppConfig } from "./server/config.ts"
 import { loadOrCreateSecretKey } from "./server/crypto/secretbox.ts"
@@ -332,11 +333,24 @@ export async function createKuku(options: KukuChannelOptions): Promise<KukuChann
     res.status(status).json({ error: message })
   })
 
+  /**
+   * 每日模型名校验：静态目录无需刷新，但请求的模型名必须与目录一致，
+   * 对不上直接回 400，避免悄悄回退到 auto 或缺省模型。
+   */
+  const modelCheck = createDailyModelCheck({
+    bare: stripPrefix,
+    names: () => [...KUKU_MODEL_IDS],
+  })
+
   scheduler.start()
 
   return {
     services: { store, accounts, catalog, checkin, client, scheduler },
     async handleChat(res, body, model, signal) {
+      if (await modelCheck.rejectMismatch(res, model)) {
+        logger.warn("模型名与上游目录不一致", { model, available: modelCheck.names().length })
+        return
+      }
       await gateway.handleChat(res, body, model, signal)
     },
     listModels() {

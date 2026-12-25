@@ -135,7 +135,11 @@ export interface ProxyTestResult {
  * 通过配置好的代理发起一次轻量 GET，验证隧道、认证与目标可达性。
  * 任何来自目标站点的 HTTP 响应（含 401/404）都算代理链路成功；5xx/网络错误算失败。
  */
-export async function testProxyConnection(config: ProxyConfig, targetUrl: string, timeoutMs = 12_000): Promise<ProxyTestResult> {
+export async function testProxyConnection(
+  config: ProxyConfig,
+  targetUrl: string,
+  timeoutMs = 12_000,
+): Promise<ProxyTestResult> {
   let parsed: ParsedProxyUrl
   try {
     parsed = parseProxyConfig(config)
@@ -159,7 +163,12 @@ export async function testProxyConnection(config: ProxyConfig, targetUrl: string
       /* 关闭响应流 */
     }
     if (response.status >= 500) {
-      return { ok: false, status: response.status, latencyMs, message: `代理已连通，但目标返回 HTTP ${response.status}` }
+      return {
+        ok: false,
+        status: response.status,
+        latencyMs,
+        message: `代理已连通，但目标返回 HTTP ${response.status}`,
+      }
     }
     return {
       ok: true,

@@ -44,7 +44,16 @@ function todayKey(): string {
 }
 
 export function accountIdentity(account: ParallelAccount): string {
-  const value = account.userId ?? account.accessKey ?? account.user_id ?? account.uid ?? account.utdId ?? account.nickname
+  const value =
+    account.userId ??
+    account.accessKey ??
+    account.user_id ??
+    account.uid ??
+    account.utdId ??
+    account.nickname ??
+    account.accountId ??
+    account.username ??
+    account.account
   return typeof value === "string" && value !== "" ? value : "—"
 }
 
@@ -65,7 +74,8 @@ export function formatBalance(account: ParallelAccount, channel: ParallelChannel
     const keys = ["current_credits", "credits", "remain", "remaining", "total_credits", "total"]
     for (const key of keys) {
       if (u[key] !== undefined && u[key] !== null) {
-        const extra = u.monthly_credits !== undefined && key === "current_credits" ? ` / ${fmtNum(u.monthly_credits)}` : ""
+        const extra =
+          u.monthly_credits !== undefined && key === "current_credits" ? ` / ${fmtNum(u.monthly_credits)}` : ""
         return `${fmtNum(u[key])}${extra}`
       }
     }
@@ -98,16 +108,28 @@ export function balanceTitle(account: ParallelAccount, channel: ParallelChannelU
 }
 
 function isTokenOnly(channel: ParallelChannelUi, account: ParallelAccount): boolean {
+  if (account.checkinSupported === false) return true
   return channel.balance === "credits" && account.creditsAvailable === false
 }
 
-function checkinCell(account: ParallelAccount, channel: ParallelChannelUi): { ok: boolean; text: string } {
-  if (isTokenOnly(channel, account)) return { ok: false, text: "需网页登录后签到" }
+function checkinCell(
+  account: ParallelAccount,
+  channel: ParallelChannelUi,
+): { ok: boolean; unavailable: boolean; text: string } {
+  if (account.checkinSupported === false) {
+    return { ok: false, unavailable: false, text: "仅 API Key 账号，无管理面会话，无法签到" }
+  }
+  if (isTokenOnly(channel, account)) return { ok: false, unavailable: false, text: "需网页登录后签到" }
   const rec = asObj(account[channel.checkinState])
-  if (rec.day !== todayKey()) return { ok: false, text: rec.message ? `上次：${String(rec.message)}` : "未签到" }
+  if (rec.day !== todayKey()) {
+    return { ok: false, unavailable: false, text: rec.message ? `上次：${String(rec.message)}` : "未签到" }
+  }
   const state = String(rec.state ?? "")
-  if (state === "done") return { ok: true, text: String(rec.message ?? "今日已签到") }
-  return { ok: false, text: String(rec.message ?? state ?? "未签到") }
+  if (state === "done") return { ok: true, unavailable: false, text: String(rec.message ?? "今日已签到") }
+  if (state === "unavailable") {
+    return { ok: false, unavailable: true, text: String(rec.message ?? "无签到活动") }
+  }
+  return { ok: false, unavailable: false, text: String(rec.message ?? state ?? "未签到") }
 }
 
 function loginButtonLabel(channel: ParallelChannelUi): string {
@@ -115,6 +137,9 @@ function loginButtonLabel(channel: ParallelChannelUi): string {
   if (channel.login === "device") return "设备码登录"
   if (channel.login === "browser") return "网页登录"
   if (channel.login === "local") return "本机导入"
+  if (channel.login === "credentials") return "账号密码登录"
+  if (channel.login === "multi") return "登录 / 导入"
+  if (channel.login === "paste") return "授权登录 / 导入"
   return "登录 / 导入"
 }
 
@@ -255,7 +280,9 @@ export function ParallelAccounts(props: Props) {
                   </td>
                   <td className={styles.mono}>{accountIdentity(account)}</td>
                   <td>
-                    <span className={error === "" ? styles.badgeOk : styles.badgeBad}>{error === "" ? "就绪" : "异常"}</span>
+                    <span className={error === "" ? styles.badgeOk : styles.badgeBad}>
+                      {error === "" ? "就绪" : "异常"}
+                    </span>
                   </td>
                   <td className={styles.mono} title={balanceTitle(account, channel)}>
                     {formatBalance(account, channel)}
@@ -263,7 +290,9 @@ export function ParallelAccounts(props: Props) {
                   <td className={styles.mono}>{models}</td>
                   {channel.checkin && checkin ? (
                     <td>
-                      <span className={checkin.ok ? styles.badgeOk : styles.badge}>{checkin.ok ? "已签" : "未签"}</span>
+                      <span className={checkin.ok ? styles.badgeOk : styles.badge}>
+                        {checkin.ok ? "已签" : checkin.unavailable ? "无需签到" : "未签"}
+                      </span>
                       <div className={styles.hint}>{checkin.text}</div>
                     </td>
                   ) : null}
@@ -302,7 +331,13 @@ export function ParallelAccounts(props: Props) {
                           type="button"
                           className="c2a-btn c2a-btn--ghost"
                           disabled={busy === `checkin:${account.id}` || tokenOnly || !account.enabled}
-                          title={tokenOnly ? "请先用网页登录 QuWork，模型令牌不支持签到" : undefined}
+                          title={
+                            tokenOnly
+                              ? account.checkinSupported === false
+                                ? "仅 API Key 账号无管理面会话，无法签到"
+                                : "请先用网页登录 QuWork，模型令牌不支持签到"
+                              : undefined
+                          }
                           onClick={() => props.onCheckin(account.id)}
                         >
                           签到

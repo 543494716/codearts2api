@@ -72,6 +72,11 @@ export class CatalogService {
     return this.snapshot.models.find((model) => model.slug === slug)
   }
 
+  /** 上游目录里的全部模型名（裸名、含被隐藏的项），用于请求前的模型名校验。 */
+  names(): string[] {
+    return this.snapshot.models.map((model) => model.slug)
+  }
+
   /** 对外暴露的模型列表（带 `lingxi/` 前缀，已剔除隐藏项）。 */
   visible(): ModelInfo[] {
     const hidden = new Set(this.store.hiddenModels)
