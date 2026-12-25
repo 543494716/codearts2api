@@ -20,6 +20,8 @@ import { Scheduler } from "./server/scheduler.ts"
 import { StateStore } from "./server/store/state.ts"
 import { TaskService } from "./server/tasks.ts"
 import { LingxiClient, bareModel } from "./server/upstream/client.ts"
+import { parseCookieLine } from "./server/upstream/cookie.ts"
+import { maskSecret } from "./server/util.ts"
 
 export interface LingxiChannelOptions {
   /** 数据目录（`<home>/lingxi`）。 */
@@ -215,21 +217,34 @@ export async function createLingxi(options: LingxiChannelOptions): Promise<Lingx
       const body = asRecord(req.body)
       const text = typeof body["text"] === "string" ? body["text"] : ""
       const name = typeof body["name"] === "string" ? body["name"] : ""
-      if (text.trim() === "") {
+      const lines = text
+        .split(/\r?\n/u)
+        .map((item) => item.trim())
+        .filter((item) => item !== "")
+      if (lines.length === 0) {
         res.status(400).json({ error: "请粘贴 wps_sid 或整段 Cookie" })
         return
       }
+      // 批量导入多账号（参考 codar）：单行无效不影响其它行，失败行脱敏后汇总返回。
       const outcomes: AccountPublic[] = []
       const notices: string[] = []
-      for (const line of text
-        .split(/\r?\n/u)
-        .map((item) => item.trim())
-        .filter((item) => item !== "")) {
-        const outcome = await accounts.importLine(line, name)
-        outcomes.push(outcome.account)
-        if (outcome.notice !== "") notices.push(outcome.notice)
+      const errors: string[] = []
+      for (const line of lines) {
+        try {
+          const outcome = await accounts.importLine(line, name)
+          outcomes.push(outcome.account)
+          if (outcome.notice !== "") notices.push(outcome.notice)
+        } catch (error) {
+          const parsed = parseCookieLine(line)
+          const label = maskSecret(parsed.sid !== "" ? parsed.sid : line)
+          errors.push(`${label}：${error instanceof Error ? error.message : String(error)}`)
+        }
       }
-      res.json({ accounts: outcomes, notice: notices.join("；") })
+      if (outcomes.length === 0) {
+        res.status(400).json({ error: `导入失败：${errors[0] ?? "没有可用账号"}` })
+        return
+      }
+      res.json({ accounts: outcomes, notice: notices.join("；"), errors })
     }),
   )
 

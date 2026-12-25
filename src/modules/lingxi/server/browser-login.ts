@@ -11,10 +11,13 @@
  *
  * Chrome 136+ 只允许「非默认 user-data-dir + --remote-debugging-port」，独立 profile
  * 正好满足；`--remote-allow-origins=*` 用于放行本地 CDP 的 WebSocket 握手。
+ *
+ * 每次登录都用全新的一次性 profile（参考 codar）：复用固定目录会残留上一次账号的
+ * 登录 Cookie，窗口一打开就已经登录，会立刻抓到旧账号并关闭，导致无法继续添加其它账号。
  */
 import { spawn, type ChildProcess } from "node:child_process"
 import { closeSync, existsSync, openSync } from "node:fs"
-import { mkdir } from "node:fs/promises"
+import { mkdir, rm } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join, resolve } from "node:path"
 
@@ -103,10 +106,12 @@ export class BrowserLogin {
   async start(): Promise<BrowserLoginStart> {
     const browser = findBrowser(this.options.browserPath)
     const port = await freePort()
-    const profile = resolve(this.options.profileDir)
+    // **每次登录都用全新 profile**：复用固定目录会残留上一次的登录态，于是窗口
+    // 一打开就已登录、立刻判定成功，用户既来不及换账号，新号也会被旧 Cookie 覆盖。
+    const profile = resolve(this.options.profileDir, `run-${Date.now()}`)
     await mkdir(profile, { recursive: true })
 
-    // 已经有一个在跑：先收掉，避免两个实例抢同一个 profile。
+    // 已经有一个在跑：先收掉，避免两个实例同时运行。
     this.kill()
 
     const args = [
@@ -200,7 +205,7 @@ export class BrowserLogin {
       return { ok: true, status: "need_login", hint: "还没检测到登录状态，请在浏览器窗口里完成登录（登录后再等 2 秒）" }
     }
 
-    // 先验活再落盘：profile 长期保留，里面可能还留着上一次已过期的 Cookie。
+    // 先验活再落盘：抓到的 sid 可能因登录未完成或上游风控而验活失败，
     // 这种情况不能把废号写进池子，而是让用户在同一个窗口重新登录。
     let account: unknown
     try {
@@ -240,9 +245,12 @@ export class BrowserLogin {
 
   private kill(): void {
     const child = this.child
+    const profile = this.profile
     this.child = undefined
     this.running = false
     this.port = 0
+    this.profile = ""
+    if (profile !== "") dropProfile(profile)
     if (child?.pid === undefined) return
     if (process.platform === "win32") {
       // 浏览器会派生一堆渲染进程，必须连树一起结束。
@@ -255,6 +263,21 @@ export class BrowserLogin {
       // 已经退出了，忽略。
     }
   }
+}
+
+/**
+ * 删掉一次登录用的临时 profile。
+ *
+ * 浏览器刚退出时 `Cookies` 等文件可能还被系统短暂占用，删不掉时延迟重试，不做补偿
+ * —— 删不掉的只是几 MB 垃圾，不影响下次登录（下次用的是新目录）。
+ */
+function dropProfile(dir: string): void {
+  const attempt = (left: number): void => {
+    void rm(dir, { recursive: true, force: true }).catch(() => {
+      if (left > 0) setTimeout(() => attempt(left - 1), 1500)
+    })
+  }
+  attempt(2)
 }
 
 /** 找本机可用的 Chromium 系浏览器。 */

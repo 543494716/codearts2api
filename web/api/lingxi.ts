@@ -191,7 +191,7 @@ export const autoAccountTasks = (id: string) =>
 
 export const listAccounts = () => request<{ accounts: LingxiAccount[] }>("/accounts")
 export const importAccounts = (text: string, name = "") =>
-  request<{ accounts: LingxiAccount[]; notice: string }>("/accounts/import", {
+  request<{ accounts: LingxiAccount[]; notice: string; errors: string[] }>("/accounts/import", {
     method: "POST",
     body: JSON.stringify({ text, name }),
   })

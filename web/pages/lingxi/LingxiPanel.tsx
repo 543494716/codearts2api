@@ -118,7 +118,10 @@ export default function LingxiPanel() {
   const doImport = () =>
     run("import", async () => {
       const out = await importAccounts(paste, pasteName)
-      if (out.notice) setNotice(out.notice)
+      const parts = [`已导入 ${out.accounts?.length ?? 0} 个账号`]
+      if (out.notice) parts.push(out.notice)
+      if ((out.errors?.length ?? 0) > 0) parts.push(`${out.errors.length} 行失败：${out.errors.join("；")}`)
+      setNotice(parts.join("；"))
       setPaste("")
       setPasteName("")
       setAddOpen(false)
@@ -397,7 +400,7 @@ export default function LingxiPanel() {
               </div>
               <div className={styles.toolbar}>
                 <button type="button" onClick={() => setAddOpen(true)}>
-                  导入 wps_sid
+                  添加账号
                 </button>
                 <button
                   type="button"
@@ -819,7 +822,7 @@ export default function LingxiPanel() {
         <div className={styles.overlay} onClick={closeAdd}>
           <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHead}>
-              <h2>导入灵犀账号</h2>
+              <h2>添加灵犀账号</h2>
               <button type="button" onClick={closeAdd}>
                 关闭
               </button>
@@ -851,7 +854,9 @@ export default function LingxiPanel() {
                     onChange={(e) => setPaste(e.target.value)}
                   />
                 </label>
-                <p className={styles.hint}>导入时会立刻调余额接口验活，验不过的 sid 会被拒收。</p>
+                <p className={styles.hint}>
+                  导入时会立刻调余额接口验活；每行一个账号，个别无效的行会被跳过并在结果里提示，不影响其它行导入。
+                </p>
                 <div className={styles.row}>
                   <button
                     type="button"
@@ -868,17 +873,11 @@ export default function LingxiPanel() {
             ) : (
               <div className={styles.form}>
                 <p className={styles.hint}>
-                  会打开一个独立的浏览器窗口（用单独的 profile，不碰你日常浏览器的登录状态）。
-                  在窗口里登录灵犀，登录成功后自动导入账号并关闭窗口。需要本机装有 Chrome 或 Edge。
+                  会打开一个独立的浏览器窗口（每次登录都用全新的临时配置，不碰你日常浏览器的登录状态，
+                  也不会带上之前登录过的账号）。在窗口里登录灵犀，登录成功后自动导入账号并关闭窗口；
+                  需要添加多个账号时，再次打开登录窗口分别登录即可。需要本机装有 Chrome 或 Edge。
                 </p>
-                {browser !== null && browser.status !== "done" && (
-                  <>
-                    <p className={styles.hint}>{browser.hint}</p>
-                    {browser.profile !== undefined && browser.profile !== "" && (
-                      <p className={styles.hint}>登录目录：{browser.profile}</p>
-                    )}
-                  </>
-                )}
+                {browser !== null && browser.status !== "done" && <p className={styles.hint}>{browser.hint}</p>}
                 <div className={styles.row}>
                   {browser === null ? (
                     <button type="button" disabled={busy === "browser"} onClick={() => void doBrowserLogin()}>
