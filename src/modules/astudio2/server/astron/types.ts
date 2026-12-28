@@ -17,6 +17,8 @@ export interface AstronSession {
   token: string
   ssoSessionId: string
   modelBearerToken: string
+  /** 该账号 `bot/models/configs` 的行内端点（base_url + api_key），随登录/目录刷新缓存。 */
+  endpoints?: ModelConfig[]
 }
 
 export interface ModelConfig {
@@ -149,6 +151,10 @@ export interface AstronApi {
   fetchUserInfo(session: AstronSession): Promise<UserInfo>
   initTenantApp(session: AstronSession): Promise<TenantApp>
   fetchModelConfigs(session: AstronSession): Promise<{ configs: ModelConfig[]; bearer: string }>
+  /** 用网页会话换发模型网关用的长效 JWT（auth/bearer-token）。 */
+  exchangeModelBearer?(session: AstronSession): Promise<string>
+  /** 额度中心迁移（billing-migration/api/migration/start，幂等，可静默失败）。 */
+  startBillingMigration?(session: AstronSession): Promise<void>
   fetchCatalog(bearer: string): Promise<CatalogModel[]>
   pointsBalance(session: AstronSession): Promise<PointsBalance>
   pointsDetails(session: AstronSession, startTime: string, endTime: string): Promise<PointsDetailRecord[]>

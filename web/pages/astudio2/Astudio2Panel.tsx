@@ -15,6 +15,7 @@ import {
   listAccounts,
   putSettings,
   refreshCredential,
+  refreshModels,
   refreshStatus,
   removeAccount,
   sendSms,
@@ -27,6 +28,7 @@ import {
 } from "../../api/astudio2"
 import { solveGeetest } from "../../lib/geetest"
 import { copyText } from "../../utils/clipboard"
+import QrLoginTab from "./QrLoginTab"
 import styles from "./index.module.less"
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -151,6 +153,21 @@ export default function Astudio2Panel() {
     }
   }
 
+  /** 立即刷新模型目录：成功后重载接入信息；部分账号失败时展示汇总错误。 */
+  const doRefreshModels = async () => {
+    setBusy("refresh-models")
+    setError("")
+    try {
+      const result = await refreshModels()
+      await load()
+      if (result.error) setError(`模型目录已刷新，但部分账号失败：${result.error}`)
+    } catch (e) {
+      setError(errText(e))
+    } finally {
+      setBusy("")
+    }
+  }
+
   const doCheckinOne = async (id: string) => {
     setBusy("checkin-" + id)
     setError("")
@@ -213,6 +230,8 @@ export default function Astudio2Panel() {
           <ModelsTab
             endpoint={endpoint}
             copied={copied}
+            refreshing={busy === "refresh-models"}
+            onRefresh={() => void doRefreshModels()}
             onCopy={async (label, value) => {
               try {
                 await copyText(value)
@@ -364,7 +383,7 @@ export default function Astudio2Panel() {
                 </label>
               </div>
               {accounts.length === 0 ? (
-                <div className={styles.empty}>还没有账号，点右上角「添加账号」用短信或 Cookie 导入。</div>
+                <div className={styles.empty}>还没有账号，点右上角「添加账号」用微信扫码、短信或 Cookie 导入。</div>
               ) : (
                 <table className={styles.table}>
                   <thead>
@@ -474,10 +493,14 @@ function ModelsTab({
   endpoint,
   copied,
   onCopy,
+  refreshing,
+  onRefresh,
 }: {
   endpoint: AstudioEndpoint | null
   copied: string
   onCopy: (label: string, value: string) => Promise<void>
+  refreshing: boolean
+  onRefresh: () => void
 }) {
   if (endpoint === null) return <div className={styles.empty}>接入信息加载中…</div>
   const origin = typeof window === "undefined" ? "" : window.location.origin
@@ -553,10 +576,20 @@ function ModelsTab({
       <div className={styles.tableCard}>
         <div className={styles.tableHead}>
           <h2 className={styles.cardTitle}>可用模型</h2>
-          <span className={styles.hint}>共 {models.length} 个</span>
+          <div className={styles.rowActions}>
+            <span className={styles.hint}>共 {models.length} 个</span>
+            <button
+              type="button"
+              className="c2a-btn"
+              onClick={onRefresh}
+              disabled={refreshing}
+            >
+              {refreshing ? "刷新中…" : "刷新模型目录"}
+            </button>
+          </div>
         </div>
         {models.length === 0 ? (
-          <div className={styles.empty}>模型目录为空。请先添加可用账号，目录会随账号凭据自动刷新。</div>
+          <div className={styles.empty}>模型目录为空。请先添加可用账号，再点「刷新模型目录」。</div>
         ) : (
           <table className={styles.table}>
             <thead>
@@ -589,7 +622,7 @@ function ModelsTab({
 }
 
 function AddAccountDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [tab, setTab] = useState<"sms" | "cookie" | "file">("sms")
+  const [tab, setTab] = useState<"qr" | "sms" | "cookie" | "file">("qr")
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const [mobile, setMobile] = useState("")
@@ -691,6 +724,9 @@ function AddAccountDialog({ onClose, onDone }: { onClose: () => void; onDone: ()
           </button>
         </div>
         <div className={styles.tabs}>
+          <button className={tab === "qr" ? styles.on : ""} onClick={() => setTab("qr")}>
+            微信扫码
+          </button>
           <button className={tab === "sms" ? styles.on : ""} onClick={() => setTab("sms")}>
             短信登录
           </button>
@@ -702,6 +738,8 @@ function AddAccountDialog({ onClose, onDone }: { onClose: () => void; onDone: ()
           </button>
         </div>
         {error ? <div className={styles.errorBar}>{error}</div> : null}
+
+        {tab === "qr" ? <QrLoginTab onDone={onDone} /> : null}
 
         {tab === "sms" ? (
           <div className={styles.form}>

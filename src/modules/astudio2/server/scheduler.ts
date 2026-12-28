@@ -75,7 +75,9 @@ export class Scheduler {
   }
 
   async checkinAll(mode: "manual" | "auto" = "manual"): Promise<void> {
-    const accounts = this.services.store.accounts.filter((account) => account.enabled && account.tokenEnc !== undefined)
+    const accounts = this.services.store.accounts.filter(
+      (account) => account.enabled && (account.tokenEnc !== undefined || account.ssoSessionEnc !== undefined),
+    )
     for (const account of accounts) {
       try {
         const result = await this.services.accounts.checkin(account.id, mode)

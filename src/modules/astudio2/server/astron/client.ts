@@ -1,4 +1,11 @@
-import { CATALOG_MODEL_TOKEN_LIMIT, WORKSPACE_RESPONSE_LIMIT } from "../../shared/constants.ts"
+import { randomUUID } from "node:crypto"
+import {
+  BILLING_MIGRATION_URL,
+  CATALOG_MODEL_TOKEN_LIMIT,
+  MODEL_GATEWAY_BASE,
+  OFFICIAL_USER_AGENT,
+  WORKSPACE_RESPONSE_LIMIT,
+} from "../../shared/constants.ts"
 import { isRecord, normalizeUid, stringField, numberField, booleanField } from "../util.ts"
 import { sessionCookie } from "./session.ts"
 import {
@@ -26,6 +33,8 @@ export interface AstronClientOptions {
   workspaceBase: string
   studioVersion: string
   clientType: string
+  /** 模型网关基址（Responses 协议），缺省使用桌面端生产地址。 */
+  gatewayBase?: string
   fetchImpl?: typeof fetch
   version?: string
 }
@@ -91,6 +100,7 @@ function classify(status: number, code: string, message: string, traceId: string
 /** HTTP client for the AStudio / Astron workspace and inference endpoints. */
 export class AstronClient implements AstronApi {
   private readonly baseUpstream: string
+  private readonly baseGateway: string
   private readonly baseModels: string
   private readonly baseWorkspace: string
   private readonly studioVersion: string
@@ -100,6 +110,7 @@ export class AstronClient implements AstronApi {
 
   constructor(options: AstronClientOptions) {
     this.baseUpstream = trimBase(options.upstreamBase)
+    this.baseGateway = trimBase(options.gatewayBase ?? MODEL_GATEWAY_BASE)
     this.baseModels = trimBase(options.modelsBase)
     this.baseWorkspace = trimBase(options.workspaceBase)
     this.studioVersion = options.studioVersion
@@ -115,8 +126,13 @@ export class AstronClient implements AstronApi {
       // 上游实测（2026-11-30/12-24）：缺少 clientVersion 时 model-manager 只回部分模型，
       // 网关也可能据此决定是否下发每日积分等权益；取值与 studioVersion 一致。
       clientVersion: this.studioVersion,
+      // 官方桌面端出站身份头（见 Johorion/magpie-astudio-full）：缺这些容易被判
+      // 非官方客户端（401 API_KEY_DISABLED「请升级 AStudio」/ 风控 / 429）。
+      "X-Client-Type": "8",
+      "X-Requested-With": "XMLHttpRequest",
+      "lang-code": "zh",
       Accept: "application/json",
-      "User-Agent": `AStudio2API/${this.version}`,
+      "User-Agent": OFFICIAL_USER_AGENT,
     }
   }
 
@@ -130,9 +146,10 @@ export class AstronClient implements AstronApi {
       contentType?: string
       timeoutMs?: number
       signal?: AbortSignal
+      extraHeaders?: Record<string, string>
     } = {},
   ): Promise<EnvelopeResult> {
-    const headers: Record<string, string> = { ...this.clientHeaders() }
+    const headers: Record<string, string> = { ...this.clientHeaders(), ...options.extraHeaders }
     if (options.session !== undefined) {
       const cookie = sessionCookie(options.session)
       if (cookie !== "") headers["Cookie"] = cookie
@@ -288,9 +305,69 @@ export class AstronClient implements AstronApi {
       }
     }
 
+    const exchange = await this.tryExchangeModelBearer(session)
+    if (exchange !== "") {
+      login.modelBearerToken = exchange
+      return login
+    }
     const credentials = await this.fetchModelConfigs(session)
     login.modelBearerToken = credentials.bearer
     return login
+  }
+
+  /** 用网页会话换发模型网关 JWT；失败返回空串，由调用方回退到 configs 的 api_key。 */
+  private async tryExchangeModelBearer(session: AstronSession): Promise<string> {
+    try {
+      return await this.exchangeModelBearer(session)
+    } catch {
+      return ""
+    }
+  }
+
+  /**
+   * POST auth/bearer-token：桌面端启动时同款换发流程，返回长效 JWT（实测 3 年有效）。
+   * 模型网关 `/model-gateway/v1/responses` 直接以该 JWT 作 Bearer。
+   */
+  async exchangeModelBearer(session: AstronSession): Promise<string> {
+    if (session.token === "" && session.ssoSessionId === "") {
+      throw new AstronError("auth", "the account has no session cookie to exchange a model credential")
+    }
+    const nonce = randomUUID()
+    const result = await this.envelope("POST", "auth/bearer-token", {
+      session,
+      json: {},
+      timeoutMs: LOGIN_TIMEOUT_MS,
+      extraHeaders: { "X-Nonce": nonce, "Idempotency-Key": nonce },
+    })
+    const data = isRecord(result.data) ? result.data : {}
+    const token = stringField(data["modelBearerToken"] ?? data["bearerToken"] ?? data["token"])
+    if (token === "") throw new AstronError("invalid", "auth/bearer-token returned no model bearer token")
+    return token
+  }
+
+  /**
+   * 账号迁移额度中心：新版本上游对未迁移账号会按「积分耗尽」拒绝推理。
+   * 每个模型凭据只调一次（调用方按 token 去重），幂等且可静默失败。
+   */
+  async startBillingMigration(session: AstronSession): Promise<void> {
+    if (session.modelBearerToken === "") return
+    const headers: Record<string, string> = {
+      ...this.clientHeaders(),
+      Authorization: `Bearer ${session.modelBearerToken}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": randomUUID(),
+    }
+    try {
+      const response = await this.fetchImpl(BILLING_MIGRATION_URL, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ user_id: session.uid || session.accountId }),
+        signal: AbortSignal.timeout(5_000),
+      })
+      await response.arrayBuffer().catch(() => undefined)
+    } catch {
+      // Best-effort; the model call itself reports actionable errors.
+    }
   }
 
   async fetchUserInfo(session: AstronSession): Promise<UserInfo> {
@@ -545,19 +622,32 @@ export class AstronClient implements AstronApi {
   }
 
   async inference(path: string, session: AstronSession, body: unknown, signal: AbortSignal): Promise<Response> {
-    if (session.modelBearerToken === "") {
-      throw new AstronError("auth", "the account has no model credential")
+    const normalized = path.replace(/^\/+/u, "")
+    const isResponses = normalized === "responses" || normalized.startsWith("responses/")
+    let url: string
+    let token = session.modelBearerToken
+    if (isResponses) {
+      url = `${this.baseGateway}/responses`
+    } else {
+      // 非推理模型：优先用 configs 行内 base_url + api_key（Gyl1219/magpie-providers-hub）。
+      const row = this.endpointRow(session, body)
+      if (row !== undefined) {
+        url = `${trimBase(row.baseUrl)}/chat/completions`
+        token = row.apiKey
+      } else {
+        url = `${this.baseUpstream}/${normalized}`
+      }
     }
+    if (token === "") throw new AstronError("auth", "the account has no model credential")
     const headers: Record<string, string> = {
+      ...this.clientHeaders(),
       "Content-Type": "application/json",
-      Authorization: `Bearer ${session.modelBearerToken}`,
+      Authorization: `Bearer ${token}`,
       Accept: "application/json, text/event-stream",
-      clientType: this.clientType,
-      "User-Agent": `AStudio2API/${this.version}`,
     }
     if (session.uid !== "" && session.uid !== "0") headers["uid"] = session.uid
     try {
-      return await this.fetchImpl(`${this.baseUpstream}/${path.replace(/^\/+/u, "")}`, {
+      return await this.fetchImpl(url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
@@ -567,5 +657,15 @@ export class AstronClient implements AstronApi {
       if (error instanceof Error && error.name === "AbortError") throw error
       throw new AstronError("network", error instanceof Error ? error.message : String(error))
     }
+  }
+
+  /** 在账号 configs 行内查找 `body.model` 对应的 base_url + api_key 端点。 */
+  private endpointRow(session: AstronSession, body: unknown): ModelConfig | undefined {
+    const rows = session.endpoints
+    if (rows === undefined || rows.length === 0) return undefined
+    const model = isRecord(body) && typeof body["model"] === "string" ? body["model"] : ""
+    const usable = rows.filter((row) => row.baseUrl !== "" && row.apiKey !== "")
+    if (usable.length === 0) return undefined
+    return usable.find((row) => row.model === model) ?? (model === "" ? usable[0] : undefined)
   }
 }

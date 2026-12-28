@@ -285,6 +285,38 @@
   }
 }
 
+.qrBox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px dashed var(--c2a-border);
+  border-radius: var(--c2a-radius-sm);
+  background: var(--dsw-alias-bg-input);
+}
+
+.qrImage {
+  width: 200px;
+  height: 200px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.qrPlaceholder {
+  font-size: 13px;
+  color: var(--c2a-text-3);
+}
+
+.qrAccounts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+}
+
 /* GeeTest 把滑块面板挂到 <body>，必须允许其接收拖拽事件。 */
 :global(.geetest_panel),
 :global(.geetest_panel *) {

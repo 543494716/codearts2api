@@ -5,6 +5,7 @@ import { StateStore } from "./store/state.ts"
 import { BenefitStore, LogStore } from "./store/logs.ts"
 import { AstronClient } from "./astron/client.ts"
 import { AccountService } from "./astron/accounts.ts"
+import { createWechatQrLogin, type WechatQrLogin } from "./astron/qr-login.ts"
 import { CatalogService } from "./astron/catalog.ts"
 import { AccountSelector } from "./gateway/select.ts"
 import { GatewayEngine } from "./gateway/engine.ts"
@@ -23,6 +24,7 @@ export interface Services {
   benefits: BenefitStore
   client: AstronApi
   accounts: AccountService
+  qrLogin: WechatQrLogin
   catalog: CatalogService
   selector: AccountSelector
   engine: GatewayEngine
@@ -35,6 +37,7 @@ export interface Services {
 
 export interface CreateServicesOptions {
   client?: AstronApi
+  qrLogin?: WechatQrLogin
 }
 
 /** Wire the runtime object graph. Tests may inject a fake upstream client. */
@@ -66,6 +69,7 @@ export async function createServices(config: AppConfig, options: CreateServicesO
       version: "0.1.0",
     })
   const accounts = new AccountService(store, client, masterKey, benefits)
+  const qrLogin = options.qrLogin ?? createWechatQrLogin()
   const catalog = new CatalogService(store, client, accounts, config.dataDir)
   await catalog.load()
 
@@ -84,6 +88,7 @@ export async function createServices(config: AppConfig, options: CreateServicesO
     benefits,
     client,
     accounts,
+    qrLogin,
     catalog,
     selector,
     engine,

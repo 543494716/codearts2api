@@ -16,6 +16,33 @@ const REFUSED_EFFORTS: Record<string, readonly string[]> = {
 
 const MAPPED_EFFORTS = new Set(["minimal", "low", "medium", "high", "max", "xhigh"])
 
+/**
+ * model-manager 目录里 `zhipu/*` 是客户端占位条目（真实推理恒 400，
+ * 见 Gyl1219/magpie-providers-hub 的 `isAstudioUnsupportedModelId`），不对外暴露。
+ */
+export function isUnsupportedModelSlug(slug: string): boolean {
+  const value = slug.trim().toLowerCase()
+  return value === "" || value.startsWith("zhipu/")
+}
+
+/** 目录接口滞后于桌面端时的补位模型（Johorion/magpie-astudio-full EXTRA_CATALOG）。 */
+const EXTRA_CATALOG: readonly CatalogModel[] = [
+  {
+    slug: "xdeepseek-flash-in",
+    name: "DeepSeek-V4.1-Flash",
+    description: "",
+    contextWindow: 1048576,
+    maxOutputTokens: 100000,
+    priority: 0,
+    visibility: "list",
+    supportedInApi: true,
+    inputModalities: ["text"],
+    reasoningEfforts: ["high", "max"],
+    defaultReasoning: "",
+    canDisableThinking: true,
+  },
+]
+
 function normalize(value: string): string {
   return value.trim().toLowerCase()
 }
@@ -26,7 +53,7 @@ function positive(value: number): number {
 
 function fromCatalogModel(raw: CatalogModel): ModelInfo | undefined {
   const slug = raw.slug.trim()
-  if (slug === "") return undefined
+  if (isUnsupportedModelSlug(slug)) return undefined
   if (raw.supportedInApi === false) return undefined
   if (raw.visibility !== "" && raw.visibility !== "list") return undefined
   const contextWindow = positive(raw.contextWindow)
@@ -56,7 +83,7 @@ function fromCatalogModel(raw: CatalogModel): ModelInfo | undefined {
 
 function fromConfig(config: ModelConfig): ModelInfo | undefined {
   const slug = (config.model || config.id).trim()
-  if (slug === "") return undefined
+  if (isUnsupportedModelSlug(slug)) return undefined
   return {
     slug,
     name: config.name !== "" ? config.name : slug,
@@ -185,6 +212,7 @@ export class CatalogService {
       try {
         const result = await this.client.fetchModelConfigs(session)
         configs = result.configs
+        this.accounts.rememberConfigs(account.id, result.configs)
       } catch (error: unknown) {
         errors.push(
           `configs[${account.name}]: ${truncate(error instanceof Error ? error.message : String(error), 200)}`,
@@ -251,6 +279,16 @@ export class CatalogService {
       }
     }
 
+    const extraSlugs = new Set<string>()
+    for (const extra of EXTRA_CATALOG) {
+      const key = normalize(extra.slug)
+      extraSlugs.add(key)
+      if (bySlug.has(key)) continue
+      const model = fromCatalogModel(extra)
+      if (model === undefined) continue
+      bySlug.set(key, model)
+    }
+
     for (const model of bySlug.values()) {
       const ids = new Set<string>()
       for (const key of [model.slug, model.name, model.directoryId]) {
@@ -258,7 +296,12 @@ export class CatalogService {
         if (set !== undefined) for (const id of set) ids.add(id)
       }
       model.availableAccountIds = [...ids]
-      model.available = configs.length === 0 ? true : ids.size > 0
+      // 补位模型即使 configs 没有提到也保持可用（桌面端同样直接暴露它）。
+      if (ids.size === 0 && extraSlugs.has(normalize(model.slug))) {
+        model.available = true
+      } else {
+        model.available = configs.length === 0 ? true : ids.size > 0
+      }
     }
 
     const models = [...bySlug.values()].sort((left, right) => {

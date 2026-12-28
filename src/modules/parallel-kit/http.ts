@@ -147,19 +147,74 @@ export function channelErrorBody(
   return { error: { message, type: code, code } }
 }
 
+/** 响应旁路观察器：只读检测，不改写透传字节；回调异常不影响转发。 */
+export interface OpenAiRelayObserver {
+  json?: (payload: any, status: number) => void
+  sse?: (data: string) => void
+}
+
+function safeObserve(fn: (() => void) | undefined): void {
+  if (fn === undefined) return
+  try {
+    fn()
+  } catch {
+    /* 观察器失败不能中断上游响应 */
+  }
+}
+
+/** 按 SSE 空行分帧提取 data 字段（多行 data 以换行拼接），供旁路检测。 */
+function createSseDataObserver(onData: (data: string) => void): {
+  feed: (chunk: Buffer) => void
+  finish: () => void
+} {
+  let buffer = ""
+  let data: string[] = []
+  const maxBytes = 256 * 1024
+  const emit = (): void => {
+    if (data.length === 0) return
+    const payload = data.join("\n")
+    data = []
+    if (payload !== "" && payload !== "[DONE]") safeObserve(() => onData(payload))
+  }
+  return {
+    feed(chunk: Buffer) {
+      buffer += chunk.toString("utf8")
+      if (buffer.length > maxBytes) buffer = buffer.slice(-maxBytes)
+      let index = buffer.indexOf("\n")
+      while (index >= 0) {
+        let line = buffer.slice(0, index)
+        buffer = buffer.slice(index + 1)
+        if (line.endsWith("\r")) line = line.slice(0, -1)
+        if (line === "") emit()
+        else if (line.startsWith("data:")) {
+          data.push(line.slice(5).replace(/^ /, ""))
+          if (data.join("\n").length > maxBytes) data = []
+        }
+        index = buffer.indexOf("\n")
+      }
+    },
+    finish() {
+      emit()
+    },
+  }
+}
+
 /**
  * 把上游 OpenAI 兼容响应原样转给客户端：
  * - JSON：解析后把 `model` 改回客户端请求的模型名再返回；
  * - SSE：字节流原样透传（不重排 JSON，保留 usage/工具调用增量）。
+ * 可选 observer 用于渠道旁路检测（如账号受限），默认行为不变。
  */
 export async function relayOpenAiResponse(
   res: ServerResponse,
   upstream: Response,
   requestedModel: string,
+  observer?: OpenAiRelayObserver,
 ): Promise<void> {
   const contentType = upstream.headers.get("content-type") ?? ""
   if (!upstream.ok) {
     const payload = await readBody(upstream).catch(() => null)
+    safeObserve(() => observer?.json?.(payload, upstream.status))
     writeJson(
       res,
       upstream.status,
@@ -171,12 +226,15 @@ export async function relayOpenAiResponse(
   if (contentType.includes("text/event-stream")) {
     res.writeHead(200, { "content-type": contentType, "cache-control": "no-cache", connection: "keep-alive" })
     if (upstream.body) {
+      const sse = observer?.sse === undefined ? undefined : createSseDataObserver(observer.sse)
       await new Promise<void>((resolve) => {
         const stream = Readable.fromWeb(upstream.body as any)
         stream.on("error", () => resolve())
         res.on("close", () => resolve())
+        if (sse !== undefined) stream.on("data", (chunk: Buffer) => sse.feed(chunk))
         stream.pipe(res)
         stream.on("end", () => {
+          sse?.finish()
           try {
             res.end()
           } catch {
@@ -191,6 +249,7 @@ export async function relayOpenAiResponse(
     return
   }
   const payload = await readBody(upstream)
+  safeObserve(() => observer?.json?.(payload, upstream.status))
   if (payload !== null && typeof payload === "object" && !Array.isArray(payload) && "model" in payload) {
     payload.model = requestedModel
   }

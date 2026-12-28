@@ -20,7 +20,7 @@ export interface StoredAccount {
   mobile: string
   nickname: string
   domainAccount: string
-  source: "sms-login" | "paste" | "file-import" | "model-only"
+  source: "sms-login" | "wechat-qr" | "paste" | "file-import" | "model-only"
   enabled: boolean
   sessionOk: boolean
   statusNote: string

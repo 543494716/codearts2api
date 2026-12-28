@@ -92,7 +92,37 @@ export const verifySms = (mobile: string, verifyCode: string) =>
     body: JSON.stringify({ mobile, verify_code: verifyCode }),
   })
 
+export interface AstudioQrAccount {
+  accountId: string
+  username?: string
+}
+
+export type AstudioQrStart =
+  | { status: "ok"; fd: string; image: string; expiresAtMs: number }
+  | { status: "unavailable" }
+
+export type AstudioQrPoll =
+  | { status: "pending" }
+  | { status: "expired" }
+  | { status: "unbound" }
+  | { status: "select-account"; accounts: AstudioQrAccount[]; avatar?: string }
+  | { status: "authenticated"; account: AstudioAccount }
+  | { status: "no-credential" }
+  | { status: "unavailable" }
+
+/** 领取微信扫码登录的二维码票据；`status: unavailable` 表示上游暂不可用，可直接重试。 */
+export const startQrLogin = () => request<AstudioQrStart>("/login/qr", { method: "POST" })
+/** 轮询扫码状态；一个微信绑定多个 AStudio 账号时传 accountId 选定。 */
+export const pollQrLogin = (fd: string, accountId?: string) =>
+  request<AstudioQrPoll>("/login/qr/poll", {
+    method: "POST",
+    body: JSON.stringify(accountId === undefined ? { fd } : { fd, accountId }),
+  })
+
 export const listAccounts = () => request<{ accounts: AstudioAccount[] }>("/accounts")
+/** 立即向上游刷新模型目录；`error` 为部分账号拉取失败时的汇总信息（非空也可能已更新成功）。 */
+export const refreshModels = () =>
+  request<{ models: unknown[]; fetchedAt: number; error: string }>("/models/refresh", { method: "POST" })
 export const importAccount = (input: Record<string, string>) =>
   request<{ account: AstudioAccount }>("/accounts/import", { method: "POST", body: JSON.stringify(input) })
 export const importFile = (input: Record<string, string>) =>

@@ -393,14 +393,21 @@ channels:
 
 #### astudio2 概览
 
-- **登录**：手机号 + 短信验证码（先 `GET /login/geetest` 取风控参数），也支持导入已有凭据；
+- **登录**：微信扫码登录（`POST /login/qr` 取二维码 → `POST /login/qr/poll` 轮询扫码状态，同一微信绑定多个账号时传 `accountId` 选定，成功后自动换取 modelBearer 并建号）、手机号 + 短信验证码（先 `GET /login/geetest` 取风控参数），也支持导入已有凭据；
 - **账号池**：刷新状态、探活（`test`）、签到（`checkin` / `checkin-all`）、领奖（`redeem`）、
   保活（`keepalive`）；签到先查北京时间当日积分流水（`points/details`）确认「每日登录」GRANT 是否已入账，
   已入账则跳过领取动作并如实记录，未入账才 `init-app` + 关闭弹窗 + 下载/Beta 奖励，随后再查流水核对
-  到账积分（流水接口不可用时以余额差值兜底）；客户端版本号默认 3.7.1（旧默认 3.4.4 自动迁移）；
-- **模型目录**：从上游拉取后落盘，可逐个隐藏（`PATCH /models/<slug>`）；
-- **请求链路**：`server/gateway/select.ts` 选号 → `relay.ts` 转发 → `repair.ts` 修请求体 →
-  `sse.ts` 翻译 + `usage.ts` 统计；失败时按 `engine.ts` 的降级策略换号重试；
+  到账积分（流水接口不可用时以余额差值兜底）；客户端身份头（`clientVersion`/`studioVersion`/`X-Client-Type`/官方 UA）
+  对齐桌面端 3.7.3（旧默认 3.4.4/3.7.1 自动迁移）；登录/刷新时用 `POST auth/bearer-token` 换发长效模型 JWT
+  （失败回退 `bot/models/configs` 的 `api_key`），每个模型凭据首次推理前调一次额度中心迁移
+  `billing-migration/api/migration/start`（幂等、失败静默）；
+- **模型目录**：从上游拉取后落盘（过滤 `zhipu/*` 占位假模型，目录缺 `xdeepseek-flash-in` 时自动补位），
+  可手动刷新（模型页「刷新模型目录」按钮 → `POST /models/refresh`）、逐个隐藏（`PATCH /models/<slug>`）；
+- **请求链路**：`server/gateway/select.ts` 选号 → `repair.ts` 修请求体 → `responses.ts` 把
+  Chat Completions 请求转成桌面端模型网关的 Responses 协议（`POST /model-gateway/v1/responses`）→
+  `relay.ts` 把 Responses SSE/JSON 翻回 `chat.completion.chunk` / `chat.completion` + `usage.ts` 统计；
+  非推理模型在 Responses 失败（404/405/400）时回退旧 `chat/completions`（优先用 configs 行内
+  `base_url` + `api_key`）；`engine.ts` 负责换号重试、401 换发凭据与封禁账号（`API_KEY_DISABLED`）冷却；
 - **用量与权益**：`GET /benefits/summary`、`GET /usage/summary`、`GET /usage/recent`；
 - **前端**：`/astudio2` 页面（账号池 / 模型 / 设置 / 用量）+ 渠道页侧栏 `Astudio2RailGroup`。
 
@@ -431,6 +438,9 @@ astudio2 账号跟着**上游「设置 → 备份与恢复」一起走**：备�
 > - [`Cwentor/dsh-astudio-connect`](https://github.com/Cwentor/dsh-astudio-connect)（MIT）：模型目录、积分、探测、请求修复/降级/诊断的语义参考。
 > - [`2951461586/AStudio2API`](https://github.com/2951461586/AStudio2API)（MIT）：独立部署所需的登录、会话、凭据换取与权益协议研究参考。
 > - [`ardeyouxipianyi/workbuddy2api-hub`](https://github.com/ardeyouxipianyi/workbuddy2api-hub)：产品形态与交付方式参考。
+> - [`Gyl1219/magpie-providers-hub`](https://github.com/Gyl1219/magpie-providers-hub)：桌面端 Responses 协议、Chat⇄Responses 转换、configs 行内 `base_url` + `api_key` 与 `zhipu/*` 假模型过滤的协议参考（2026-12）。
+> - [`Johorion/magpie-astudio-full`](https://github.com/Johorion/magpie-astudio-full)：官方客户端身份头（3.7.3）、`auth/bearer-token` JWT 换发、目录补位与签到流水核对的协议参考（2026-12）。
+> - [`leakmyname/magpie-astudio`](https://github.com/leakmyname/magpie-astudio)：额度中心迁移触发（`billing-migration/api/migration/start`）参考。
 
 #### lingxi 概览
 
@@ -628,7 +638,7 @@ src/modules/astudio2/
 ├── index.ts            # createAstudio2()：契约出口 + 全部管理路由
 ├── shared/             # constants.ts（上游基址/前缀）、types.ts（跨端类型）
 └── server/
-    ├── astron/         # 上游协议：client / session / accounts / catalog
+    ├── astron/         # 上游协议：client / session / accounts / catalog / qr-login
     ├── gateway/        # select 选号 → relay 转发 → repair 修请求 → sse 翻译 → usage
     ├── store/          # state 落盘（atomic / schema / logs）
     ├── crypto/         # secretbox / apikey / password / session

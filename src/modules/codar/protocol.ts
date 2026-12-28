@@ -87,9 +87,33 @@ export function truncateText(text: string, max = 300): string {
   return text.length > max ? `${text.slice(0, max)}…` : text
 }
 
+/**
+ * 识别上游「账号受限」信封（对齐 Go restriction）：顶层 / detail / error /
+ * response.error 任一位置的 code 或 type 为 account_restricted 即命中。
+ * 返回上游 message；没有 message 时返回默认文案。未命中返回空串。
+ */
+export function restrictionReason(payload: unknown): string {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return ""
+  const root = payload as Record<string, any>
+  const asObj = (value: unknown): Record<string, any> =>
+    value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, any>) : {}
+  const candidates = [root, asObj(root["detail"]), asObj(root["error"]), asObj(asObj(root["response"])["error"])]
+  for (const item of candidates) {
+    if (item["code"] === "account_restricted" || item["type"] === "account_restricted") {
+      const message = item["message"]
+      return typeof message === "string" && message.trim() !== ""
+        ? message
+        : "API access is restricted. Please contact support."
+    }
+  }
+  return ""
+}
+
 /** 从上游错误信封提取文案（对齐 Go errorText）。 */
 export function errorText(payload: any): string {
   if (payload === null || typeof payload !== "object") return "上游请求失败"
+  const restricted = restrictionReason(payload)
+  if (restricted !== "") return restricted
   const pick = (keys: string[]): string => {
     for (const key of keys) {
       const value = payload[key]
@@ -103,9 +127,7 @@ export function errorText(payload: any): string {
   if (error !== null && typeof error === "object") {
     const nested = pick.call(error, ["message", "msg"])
     if (nested !== "") return nested
-    if (error["code"] === "account_restricted") return "账号受限"
   }
-  if (payload["code"] === "account_restricted") return "账号受限"
   const detail = pick(["detail"])
   if (detail !== "") return detail
   return "上游请求失败"

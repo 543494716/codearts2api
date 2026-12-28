@@ -22,8 +22,10 @@ export interface ParallelService {
   selectAccount?(id: string): Promise<{ selectedId: string }> | { selectedId: string }
   importAccount(body: any): Promise<any> | any
   importLocal?(body: any): Promise<any> | any
-  updateAccount(id: string, patch: { name?: string; enabled?: boolean }): Promise<any> | any
+  updateAccount(id: string, patch: { name?: string; enabled?: boolean; clearRestriction?: boolean }): Promise<any> | any
   removeAccount(id: string): Promise<void> | void
+  /** 清空「触发账号受限的请求」黑名单（仅实现该能力的渠道提供）。 */
+  clearRequestBlocklist?(): Promise<any> | any
   refreshAccount(id: string): Promise<any>
   testAccount(id: string): Promise<any>
   checkinAccount?(id: string): Promise<any>

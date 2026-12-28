@@ -275,6 +275,30 @@ export async function createAstudio2(options: Astudio2Options): Promise<Astudio2
     }
   })
 
+  // 微信扫码登录：领取二维码 / 轮询扫码状态（扫码成功后自动建账号）
+  router.post("/login/qr", async (req, res) => {
+    try {
+      json(res, 200, await services.qrLogin.start())
+    } catch (error) {
+      fail(res, 502, error instanceof Error ? error.message : String(error), "qr_unavailable")
+    }
+  })
+  router.post("/login/qr/poll", async (req, res) => {
+    const input = bodyOf(req)
+    const fd = typeof input.fd === "string" ? input.fd.trim() : ""
+    if (fd === "") return fail(res, 400, "缺少二维码票据")
+    const accountId =
+      typeof input.accountId === "string" && input.accountId.trim() !== "" ? input.accountId.trim() : undefined
+    try {
+      const result = await services.qrLogin.poll({ fd, ...(accountId === undefined ? {} : { accountId }) })
+      if (result.status !== "authenticated") return json(res, 200, result)
+      const account = await services.accounts.fromWechatQr(result.credentials)
+      json(res, 200, { status: "authenticated", account: services.accounts.toPublic(account) })
+    } catch (error) {
+      fail(res, 400, error instanceof Error ? error.message : String(error), "qr_login_failed")
+    }
+  })
+
   // 账号管理
   router.get("/accounts", (req, res) => json(res, 200, { accounts: services.accounts.list() }))
   router.post("/accounts/import", async (req, res) => {

@@ -89,8 +89,12 @@ export interface ParallelChannelApi {
     body: Record<string, any>,
   ): Promise<{ accounts: ParallelAccount[]; imported?: number; errors?: string[] }>
   importLocal(body?: Record<string, any>): Promise<{ accounts: ParallelAccount[] }>
-  updateAccount(id: string, patch: { name?: string; enabled?: boolean }): Promise<{ account: ParallelAccount }>
+  updateAccount(
+    id: string,
+    patch: { name?: string; enabled?: boolean; clearRestriction?: boolean },
+  ): Promise<{ account: ParallelAccount }>
   removeAccount(id: string): Promise<{ ok: boolean }>
+  clearRequestBlocklist(): Promise<{ ok: boolean; cleared?: number }>
   refreshAccount(id: string): Promise<any>
   testAccount(id: string): Promise<any>
   checkinAccount(id: string): Promise<any>
@@ -155,6 +159,7 @@ export function createParallelApi(slug: string): ParallelChannelApi {
     updateAccount: (id, patch) =>
       request(`/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
     removeAccount: (id) => request(`/accounts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    clearRequestBlocklist: () => post("/request-blocklist/clear"),
     refreshAccount: (id) => post(`/accounts/${encodeURIComponent(id)}/refresh`),
     testAccount: (id) => post(`/accounts/${encodeURIComponent(id)}/test`),
     checkinAccount: (id) => post(`/accounts/${encodeURIComponent(id)}/checkin`),

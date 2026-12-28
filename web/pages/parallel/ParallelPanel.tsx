@@ -807,6 +807,12 @@ export function ParallelPanel({ channel }: { channel: string }) {
                   return enabled ? "账号已启用" : "账号已停用"
                 })
               }
+              onClearRestriction={(id) =>
+                void run(`clear-restriction:${id}`, async () => {
+                  await api.updateAccount(id, { clearRestriction: true })
+                  return "已解除本地受限标记"
+                })
+              }
               onRemove={(id) =>
                 void run(`remove:${id}`, async () => {
                   await api.removeAccount(id)
@@ -966,6 +972,53 @@ export function ParallelPanel({ channel }: { channel: string }) {
                         onChange={(event) => patchDraft({ keepaliveRefreshSec: Number(event.target.value) })}
                       />
                     </label>
+                  ) : null}
+                  {ui.settings.includes("dshIdentityRewrite") ? (
+                    <label className={styles.switchRow}>
+                      <input
+                        type="checkbox"
+                        checked={form.dshIdentityRewrite !== false}
+                        onChange={(event) => patchDraft({ dshIdentityRewrite: event.target.checked })}
+                      />
+                      替换 DSH 身份提示词并补充 Codar 运行时身份（默认开启）
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("identityFirstLineFill") ? (
+                    <label className={styles.switchRow}>
+                      <input
+                        type="checkbox"
+                        checked={form.identityFirstLineFill !== false}
+                        onChange={(event) => patchDraft({ identityFirstLineFill: event.target.checked })}
+                      />
+                      系统/开发者提示词首行随机字母填充（默认开启）
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("restrictedRequestBlock") ? (
+                    <>
+                      <label className={styles.switchRow}>
+                        <input
+                          type="checkbox"
+                          checked={form.restrictedRequestBlock === true}
+                          onChange={(event) => patchDraft({ restrictedRequestBlock: event.target.checked })}
+                        />
+                        403 账号受限时拉黑相同请求内容（默认关闭；开启后不再发给其他账号）
+                      </label>
+                      <div className={styles.toolbar} style={{ marginBottom: 0 }}>
+                        <button
+                          type="button"
+                          className="c2a-btn c2a-btn--ghost"
+                          disabled={busy === "clear-blocklist"}
+                          onClick={() =>
+                            void run("clear-blocklist", async () => {
+                              const result = await api.clearRequestBlocklist()
+                              return `已清空 ${result.cleared ?? 0} 条受限请求黑名单`
+                            })
+                          }
+                        >
+                          {busy === "clear-blocklist" ? "清空中…" : "清空受限请求黑名单"}
+                        </button>
+                      </div>
+                    </>
                   ) : null}
                   {ui.settings.includes("autoRelogin") ? (
                     <label className={styles.switchRow}>

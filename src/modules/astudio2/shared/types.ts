@@ -7,7 +7,7 @@ export interface SecretBox {
   ct: string
 }
 
-export type AccountSource = "sms-login" | "paste" | "file-import" | "model-only"
+export type AccountSource = "sms-login" | "wechat-qr" | "paste" | "file-import" | "model-only"
 
 export interface AccountPublic {
   id: string

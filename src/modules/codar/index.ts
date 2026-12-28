@@ -8,6 +8,7 @@
  * - 签到：`/v1/daily-sign/status` → `/v1/daily-sign`，支持手动/自动与签到日志；
  * - 对话：上游原生 OpenAI 兼容，`/v1/chat/completions` 去掉前缀后原样透传。
  */
+import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -30,7 +31,7 @@ import { beijingDay, randomId } from "../parallel-kit/index.ts"
 import { createDailyModelCheck } from "../parallel-kit/model-check.ts"
 import { ChannelStore, type StoredAccount } from "../parallel-kit/store.ts"
 import type { ImportMode, ParallelChannel, ParallelService } from "../parallel-kit/types.ts"
-import { handleCodarChat, matchesCodarModel, rawModel } from "./chat.ts"
+import { CODAR_CHAT_PATH, handleCodarChat, matchesCodarModel, rawModel } from "./chat.ts"
 import {
   claimDailySign,
   fetchBalance,
@@ -47,6 +48,7 @@ import {
   maskToken,
   newCreds,
   redactSecrets,
+  restrictionReason,
   type CodarCreds,
 } from "./protocol.ts"
 import { extractSecrets, identityOf, importToken } from "./session.ts"
@@ -163,6 +165,21 @@ const LOGIN_SCRIPT = `(() => {
 })()`
 /** JWT 剩余有效期低于该值时自动续期（对话/刷新额度前）。 */
 const TOKEN_RENEW_BEFORE_MS = 10 * 60 * 1000
+/** 受限请求黑名单只保存指纹与元数据，限制条数避免状态文件无限增长。 */
+const MAX_REQUEST_BLOCKLIST = 1000
+
+/** 稳定序列化：对象键排序，数组顺序保留；用于「键序/空白无关」的请求指纹。 */
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null"
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record).sort()
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(",")}}`
+}
+
+function requestFingerprint(path: string, payload: unknown): string {
+  return createHash("sha256").update(`${path}\n${stableJson(payload)}`).digest("hex")
+}
 
 function clampKeepaliveSec(value: unknown, fallback = DEFAULT_KEEPALIVE_SEC): number {
   const parsed = Number(value)
@@ -199,6 +216,9 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
       keepaliveEnabled: false,
       keepaliveRefreshSec: DEFAULT_KEEPALIVE_SEC,
       selectedAccountId: "",
+      dshIdentityRewrite: true,
+      identityFirstLineFill: true,
+      restrictedRequestBlock: false,
     },
   })
   await store.load()
@@ -242,6 +262,9 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
       checkinHour: clampHour(settings["checkinHour"], DEFAULT_CHECKIN_HOUR),
       keepaliveEnabled: bool(settings["keepaliveEnabled"], false),
       keepaliveRefreshSec: clampKeepaliveSec(settings["keepaliveRefreshSec"], DEFAULT_KEEPALIVE_SEC),
+      dshIdentityRewrite: bool(settings["dshIdentityRewrite"], true),
+      identityFirstLineFill: bool(settings["identityFirstLineFill"], true),
+      restrictedRequestBlock: bool(settings["restrictedRequestBlock"], false),
     }
   }
 
@@ -271,6 +294,9 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
       expiresAt: creds.expiresAt,
       checkin: checkinView(status["checkin"]),
       error: typeof status["error"] === "string" ? status["error"] : "",
+      restricted: status["restricted"] === true,
+      restrictedReason: typeof status["restrictedReason"] === "string" ? status["restrictedReason"] : "",
+      restrictedAt: Number(status["restrictedAt"] ?? 0),
       lastCheckedAt: Number(status["lastCheckedAt"] ?? 0),
       models: catalog.length,
       createdAt: account.createdAt,
@@ -288,7 +314,33 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
   }
 
   function enabledAccounts(): StoredAccount[] {
-    return store.state.accounts.filter((account) => account.enabled && credsOf(account).token !== "")
+    return store.state.accounts.filter(
+      (account) => account.enabled && account.status?.["restricted"] !== true && credsOf(account).token !== "",
+    )
+  }
+
+  /** 上游明确 account_restricted：持久标记账号受限，停止后续调度；只能手动解除。 */
+  function handleRestricted(id: string, reason: string): void {
+    const account = store.account(id)
+    if (account === undefined) return
+    const now = Date.now()
+    const status = account.status ?? {}
+    account.status = {
+      ...status,
+      restricted: true,
+      restrictedReason: reason,
+      restrictedAt: Number(status["restrictedAt"] ?? 0) > 0 ? Number(status["restrictedAt"]) : now,
+      lastCheckedAt: now,
+      error: `账号受限：${reason}`,
+    }
+    account.updatedAt = now
+    store.touch()
+  }
+
+  /** 管理面请求（额度/探活）若返回受限信封，同样标记账号。 */
+  function noteRestrictedError(id: string, error: unknown): void {
+    const reason = restrictionReason((error as { body?: unknown } | null)?.body)
+    if (reason !== "") handleRestricted(id, reason)
   }
 
   function handleLoginRequired(id: string, reason: string): void {
@@ -377,7 +429,10 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
 
   async function refreshBalance(account: StoredAccount): Promise<CodarBalance> {
     const creds = await ensureSession(account)
-    const balance = await fetchBalance(creds)
+    const balance = await fetchBalance(creds).catch((error) => {
+      noteRestrictedError(account.id, error)
+      throw error
+    })
     balanceCache.set(account.id, balance)
     account.status = {
       ...account.status,
@@ -748,9 +803,15 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
       if ("keepaliveRefreshSec" in input) {
         next["keepaliveRefreshSec"] = clampKeepaliveSec(input["keepaliveRefreshSec"], DEFAULT_KEEPALIVE_SEC)
       }
+      if ("dshIdentityRewrite" in input) next["dshIdentityRewrite"] = bool(input["dshIdentityRewrite"], true)
+      if ("identityFirstLineFill" in input) next["identityFirstLineFill"] = bool(input["identityFirstLineFill"], true)
+      if ("restrictedRequestBlock" in input) next["restrictedRequestBlock"] = bool(input["restrictedRequestBlock"], false)
       store.state.settings = next
       store.touch()
       return settingsView()
+    },
+    clearRequestBlocklist() {
+      return clearRequestBlocklist()
     },
     accounts() {
       return accountViews()
@@ -801,11 +862,18 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
       if (imported.length === 0) throw fail(`本机导入失败：${errors[0] ?? "没有可用令牌"}`, 400)
       return { imported: imported.length, accounts: accountViews(), errors }
     },
-    updateAccount(id: string, patch: { name?: string; enabled?: boolean }) {
+    updateAccount(id: string, patch: { name?: string; enabled?: boolean; clearRestriction?: boolean }) {
       const account = store.account(id)
       if (account === undefined) throw fail("账号不存在", 404)
       if (patch.name !== undefined && patch.name.trim() !== "") account.name = patch.name.trim().slice(0, 32)
       if (patch.enabled !== undefined) account.enabled = patch.enabled
+      if (patch.clearRestriction === true) {
+        const status = { ...(account.status ?? {}) }
+        delete status["restricted"]
+        delete status["restrictedReason"]
+        delete status["restrictedAt"]
+        account.status = { ...status, error: "" }
+      }
       account.updatedAt = Date.now()
       store.touch()
       return viewOf(id)
@@ -835,6 +903,7 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
         if (catalog.length === 0) await refreshCatalog().catch(() => undefined)
         return { ok: true, models: catalog.length, balance: balance.agentToken }
       } catch (error) {
+        noteRestrictedError(id, error)
         return { ok: false, message: redactSecrets(errorMessage(error), creds.token) }
       }
     },
@@ -984,6 +1053,42 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
 
   /* ------------------------------------------------------------ 对话 */
 
+  interface RequestBlockEntry {
+    fingerprint: string
+    path: string
+    model: string
+    reason: string
+    at: number
+  }
+
+  function requestBlocklist(): RequestBlockEntry[] {
+    const raw = store.state.extra["requestBlocklist"]
+    if (!Array.isArray(raw)) return []
+    return raw.filter(
+      (item): item is RequestBlockEntry =>
+        item !== null && typeof item === "object" && typeof (item as RequestBlockEntry).fingerprint === "string",
+    )
+  }
+
+  function isRequestBlocked(fingerprint: string): boolean {
+    return settingsView()["restrictedRequestBlock"] && requestBlocklist().some((item) => item.fingerprint === fingerprint)
+  }
+
+  function blockRequest(fingerprint: string, model: string, reason: string): void {
+    if (!settingsView()["restrictedRequestBlock"]) return
+    const list = requestBlocklist().filter((item) => item.fingerprint !== fingerprint)
+    list.push({ fingerprint, path: CODAR_CHAT_PATH, model, reason, at: Date.now() })
+    store.state.extra = { ...store.state.extra, requestBlocklist: list.slice(-MAX_REQUEST_BLOCKLIST) }
+    store.touch()
+  }
+
+  function clearRequestBlocklist(): { ok: true; cleared: number } {
+    const cleared = requestBlocklist().length
+    store.state.extra = { ...store.state.extra, requestBlocklist: [] }
+    store.touch()
+    return { ok: true, cleared }
+  }
+
   function pickChatAccount(): StoredAccount | undefined {
     const usable = enabledAccounts()
     if (usable.length === 0) return undefined
@@ -1000,11 +1105,26 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
       console.warn(`[codar] 模型名与上游目录不一致：${model}（可用 ${modelCheck.names().length} 个）`)
       return
     }
+    const originalBody = asRecord(body)
+    const fingerprint = requestFingerprint(CODAR_CHAT_PATH, originalBody)
+    if (isRequestBlocked(fingerprint)) {
+      writeJson(res, 403, {
+        error: {
+          message: "该请求曾触发 403 账号受限，已列入请求黑名单；可在设置中关闭拦截或清空黑名单",
+          type: "account_restricted",
+          code: "account_restricted",
+        },
+      })
+      return
+    }
     const account = pickChatAccount()
     if (account === undefined) {
+      const restricted = store.state.accounts.some((item) => item.status?.["restricted"] === true)
       writeJson(res, 401, {
         error: {
-          message: "codar 渠道尚未登录账号，请在管理页 /codar 粘贴 JWT 令牌或从本机 Codar 客户端导入",
+          message: restricted
+            ? "codar 没有可用账号：受限账号已停止调度，请在管理页手动解除受限或导入其他账号"
+            : "codar 渠道尚未登录账号，请在管理页 /codar 粘贴 JWT 令牌或从本机 Codar 客户端导入",
           type: "login_required",
         },
       })
@@ -1022,10 +1142,17 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
       })
       return
     }
-    await handleCodarChat(res, asRecord(body), model, {
+    const settings = settingsView()
+    await handleCodarChat(res, originalBody, model, {
       creds,
       signal,
+      identityRewrite: settings["dshIdentityRewrite"],
+      identityFirstLineFill: settings["identityFirstLineFill"],
       onLoginRequired: (): void => handleLoginRequired(account.id, "令牌被上游拒绝"),
+      onRestricted: (reason, status): void => {
+        handleRestricted(account.id, reason)
+        if (status === 403) blockRequest(fingerprint, rawModel(model), reason)
+      },
     })
   }
 

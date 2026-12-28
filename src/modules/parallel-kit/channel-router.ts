@@ -104,6 +104,15 @@ export function createChannelRouter(service: ParallelService, options: { dataDir
     }),
   )
 
+  if (service.clearRequestBlocklist) {
+    router.post(
+      "/request-blocklist/clear",
+      wrap(async (_req, res) => {
+        res.json(await service.clearRequestBlocklist!())
+      }),
+    )
+  }
+
   router.post(
     "/proxy/test",
     wrap(async (req, res) => {
@@ -167,9 +176,10 @@ export function createChannelRouter(service: ParallelService, options: { dataDir
     "/accounts/:id",
     wrap(async (req, res) => {
       const body = asRecord(req.body)
-      const patch: { name?: string; enabled?: boolean } = {}
+      const patch: { name?: string; enabled?: boolean; clearRestriction?: boolean } = {}
       if (typeof body["name"] === "string" && body["name"].trim() !== "") patch.name = body["name"].trim()
       if (typeof body["enabled"] === "boolean") patch.enabled = body["enabled"]
+      if (body["clearRestriction"] === true) patch.clearRestriction = true
       res.json({ account: await service.updateAccount(param(req, "id"), patch) })
     }),
   )

@@ -14,12 +14,14 @@ import type { StateStore } from "../store/state.ts"
 import type { StoredAccount } from "../store/schema.ts"
 import type { BenefitStore } from "../store/logs.ts"
 import { parseAstronSession, parseConfigToml, sessionValid } from "./session.ts"
+import type { WechatQrCredentials } from "./qr-login.ts"
 import {
   AstronError,
   isSessionExpired,
   type AstronApi,
   type AstronSession,
   type LoginResult,
+  type ModelConfig,
   type PointsBalance,
 } from "./types.ts"
 import { localDayKey, normalizeUid, truncate } from "../util.ts"
@@ -68,6 +70,10 @@ function beijingDateRange(now = Date.now()): { startTime: string; endTime: strin
 /** Account persistence, credential refresh, status and benefits. */
 export class AccountService {
   private readonly log = rootLogger.child({ module: "accounts" })
+  /** 账号 `bot/models/configs` 行内端点缓存（推理/回退用）。 */
+  private readonly endpointCache = new Map<string, { at: number; configs: ModelConfig[] }>()
+  /** 已触发过额度中心迁移的模型凭据（accountId + token 摘要），避免重复调用。 */
+  private readonly migratedTokens = new Set<string>()
 
   constructor(
     private readonly store: StateStore,
@@ -75,6 +81,34 @@ export class AccountService {
     private readonly masterKey: Buffer,
     private readonly benefits: BenefitStore,
   ) {}
+
+  /** 记录某账号最新的 configs 端点表（登录、刷新、目录拉取时调用）。 */
+  rememberConfigs(accountId: string, configs: ModelConfig[]): void {
+    if (accountId === "" || configs.length === 0) return
+    this.endpointCache.set(accountId, { at: Date.now(), configs })
+  }
+
+  /** 读取缓存的 configs 端点表（没有则空数组）。 */
+  endpointsFor(accountId: string): ModelConfig[] {
+    return this.endpointCache.get(accountId)?.configs ?? []
+  }
+
+  /** 每个模型凭据首次推理前触发一次额度中心迁移（幂等，失败静默）。 */
+  async ensureBillingMigration(accountId: string, session: AstronSession): Promise<void> {
+    if (this.client.startBillingMigration === undefined || session.modelBearerToken === "") return
+    const digest = createHash("sha256").update(session.modelBearerToken).digest("hex").slice(0, 16)
+    const key = `${accountId}:${digest}`
+    if (this.migratedTokens.has(key)) return
+    this.migratedTokens.add(key)
+    try {
+      await this.client.startBillingMigration(session)
+    } catch (error: unknown) {
+      this.log.warn("billing migration failed (ignored)", {
+        accountId,
+        message: truncate(error instanceof Error ? error.message : String(error), 200),
+      })
+    }
+  }
 
   private sealFor(accountId: string, field: string, value: string | undefined): ReturnType<typeof seal> | undefined {
     if (value === undefined || value.trim() === "") return undefined
@@ -87,12 +121,14 @@ export class AccountService {
   }
 
   sessionFor(account: StoredAccount): AstronSession {
+    const endpoints = this.endpointCache.get(account.id)?.configs
     return {
       accountId: account.accountId,
       uid: account.uid,
       token: this.openFor(account, "token", account.tokenEnc),
       ssoSessionId: this.openFor(account, "ssoSession", account.ssoSessionEnc),
       modelBearerToken: this.openFor(account, "modelBearer", account.modelBearerEnc),
+      ...(endpoints === undefined || endpoints.length === 0 ? {} : { endpoints }),
     }
   }
 
@@ -126,7 +162,7 @@ export class AccountService {
       createdAt: account.createdAt,
       updatedAt: account.updatedAt,
       credentials: {
-        cookie: account.tokenEnc !== undefined,
+        cookie: account.tokenEnc !== undefined || account.ssoSessionEnc !== undefined,
         modelBearer: account.modelBearerEnc !== undefined,
       },
     }
@@ -233,6 +269,24 @@ export class AccountService {
     return account
   }
 
+  /** 微信扫码登录：只有 ssoSessionId（无 chat token），模型凭据由扫码换取的 api_key 补齐。 */
+  async fromWechatQr(credentials: WechatQrCredentials): Promise<StoredAccount> {
+    const account = await this.persist({
+      name: credentials.nickname || credentials.accountId,
+      accountId: credentials.accountId,
+      uid: credentials.accountId,
+      ssoSessionId: credentials.ssoSessionId,
+      modelBearerToken: credentials.modelBearerToken,
+      mobile: "",
+      nickname: credentials.nickname ?? "",
+      source: "wechat-qr",
+      sessionOk: true,
+    })
+    await this.record(account, "微信扫码登录", "ok", `accountId=${credentials.accountId}`)
+    void this.refreshStatus(account.id).catch(() => undefined)
+    return account
+  }
+
   async importPaste(input: ImportAccountInput): Promise<StoredAccount> {
     const token = input.token?.trim() ?? ""
     const sso = input.ssoSessionId?.trim() ?? ""
@@ -261,6 +315,13 @@ export class AccountService {
           const info = await this.client.fetchUserInfo(session)
           resolvedUid = resolvedUid || info.uid
           resolvedMobile = resolvedMobile || info.mobile
+          if (bearer === "" && this.client.exchangeModelBearer !== undefined) {
+            try {
+              bearer = await this.client.exchangeModelBearer(session)
+            } catch {
+              // 回退到 configs 的 api_key
+            }
+          }
           const credentials = await this.client.fetchModelConfigs(session)
           bearer = bearer || credentials.bearer
           sessionOk = true
@@ -321,9 +382,35 @@ export class AccountService {
       throw new Error("账号没有会话 Cookie，无法刷新模型凭据；仅模型账号的 Bearer 被上游拒绝时，请重新导入完整会话")
     }
     try {
-      const credentials = await this.client.fetchModelConfigs(session)
+      let bearer = ""
+      let exchangeError: unknown
+      if (this.client.exchangeModelBearer !== undefined) {
+        try {
+          bearer = await this.client.exchangeModelBearer(session)
+        } catch (error: unknown) {
+          exchangeError = error
+        }
+      }
+      if (bearer === "") {
+        if (exchangeError !== undefined && isSessionExpired(exchangeError)) throw exchangeError
+        try {
+          const credentials = await this.client.fetchModelConfigs(session)
+          bearer = credentials.bearer
+          this.rememberConfigs(id, credentials.configs)
+        } catch (error: unknown) {
+          throw exchangeError ?? error
+        }
+      } else {
+        // 最佳努力填充 configs 端点缓存（非推理回退与新 api_key）；失败不影响凭据刷新。
+        try {
+          const credentials = await this.client.fetchModelConfigs(session)
+          this.rememberConfigs(id, credentials.configs)
+        } catch {
+          // ignore
+        }
+      }
       const updated = this.store.updateAccount(id, {
-        modelBearerEnc: seal(credentials.bearer, secretBoxAad(id, "modelBearer"), this.masterKey),
+        modelBearerEnc: seal(bearer, secretBoxAad(id, "modelBearer"), this.masterKey),
         sessionOk: true,
         lastError: "",
         cooldownUntil: 0,

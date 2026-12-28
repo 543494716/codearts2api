@@ -19,6 +19,7 @@ interface Props {
   onCheckin: (id: string) => void
   onCheckinAll: () => void
   onToggle: (id: string, enabled: boolean) => void
+  onClearRestriction?: (id: string) => void
   onRemove: (id: string) => void
   onRename: (id: string, name: string) => void
   onExport: () => void
@@ -60,6 +61,7 @@ export function accountIdentity(account: ParallelAccount): string {
 export function formatBalance(account: ParallelAccount, channel: ParallelChannelUi): string {
   if (channel.balance === "balance") {
     const b = asObj(account.balance)
+    if (b.granted !== undefined && b.granted !== null) return fmtNum(b.granted)
     if (b.remaining === undefined || b.remaining === null) return "—"
     const total = b.total !== undefined && b.total !== null ? ` / ${fmtNum(b.total)}` : ""
     return `${fmtNum(b.remaining)}${total}`
@@ -85,6 +87,14 @@ export function formatBalance(account: ParallelAccount, channel: ParallelChannel
 }
 
 export function balanceTitle(account: ParallelAccount, channel: ParallelChannelUi): string {
+  if (channel.balance === "balance") {
+    const b = asObj(account.balance)
+    const parts = [
+      b.granted !== undefined && b.granted !== null ? `免费额度 ${fmtNum(b.granted)}` : "",
+      b.remaining !== undefined && b.remaining !== null ? `余额 ${fmtNum(b.remaining)}` : "",
+    ].filter(Boolean)
+    return parts.join(" · ")
+  }
   if (channel.balance === "credits") {
     const c = asObj(account.credits)
     const parts = [
@@ -234,6 +244,7 @@ export function ParallelAccounts(props: Props) {
           <tbody>
             {accounts.map((account) => {
               const error = typeof account.error === "string" ? account.error : ""
+              const restricted = account.restricted === true
               const models = Number(account.models ?? 0)
               const checkin = channel.checkin ? checkinCell(account, channel) : null
               const tokenOnly = isTokenOnly(channel, account)
@@ -269,6 +280,7 @@ export function ParallelAccounts(props: Props) {
                         <div>{account.name}</div>
                         {props.selectedId === account.id && <span className={styles.badgeOk}>当前账号</span>}
                         {!account.enabled && <span className={styles.badge}>已停用</span>}
+                        {restricted && <span className={styles.badgeBad}>账号受限</span>}
                         {tokenOnly && <span className={styles.badge}>仅模型令牌</span>}
                         {error !== "" && (
                           <div className={styles.hint} title={error}>
@@ -280,8 +292,8 @@ export function ParallelAccounts(props: Props) {
                   </td>
                   <td className={styles.mono}>{accountIdentity(account)}</td>
                   <td>
-                    <span className={error === "" ? styles.badgeOk : styles.badgeBad}>
-                      {error === "" ? "就绪" : "异常"}
+                    <span className={restricted || error !== "" ? styles.badgeBad : styles.badgeOk}>
+                      {restricted ? "受限" : error === "" ? "就绪" : "异常"}
                     </span>
                   </td>
                   <td className={styles.mono} title={balanceTitle(account, channel)}>
@@ -315,6 +327,17 @@ export function ParallelAccounts(props: Props) {
                       >
                         探活
                       </button>
+                      {restricted && props.onClearRestriction ? (
+                        <button
+                          type="button"
+                          className="c2a-btn c2a-btn--ghost"
+                          disabled={busy === `clear-restriction:${account.id}`}
+                          title="解除本地受限标记；若上游仍限制该账号，调用会再次被标记"
+                          onClick={() => props.onClearRestriction!(account.id)}
+                        >
+                          {busy === `clear-restriction:${account.id}` ? "解除中…" : "解除受限"}
+                        </button>
+                      ) : null}
                       {props.selectedId !== account.id ? (
                         <button
                           type="button"

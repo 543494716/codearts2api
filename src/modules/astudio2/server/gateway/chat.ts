@@ -3,9 +3,8 @@ import { channelErrorBody } from "../../../parallel-kit/http.ts"
 import type { StoredAccount, StoredApiKey } from "../store/schema.ts"
 import type { CatalogService } from "../astron/catalog.ts"
 import type { GatewayEngine } from "./engine.ts"
-import { readTextLimited, usageFrom } from "./engine.ts"
+import { readTextLimited, usageFrom, type CallResult } from "./engine.ts"
 import {
-  describeRequest,
   dropUnsupportedEffort,
   repairChatBody,
   sanitizeBody,
@@ -13,8 +12,9 @@ import {
   type GatewayShape,
   isRecord,
 } from "./repair.ts"
-import { relayChatStream, type RelayMeta } from "./relay.ts"
+import { relayChatStream, relayResponsesToChatStream, type RelayMeta } from "./relay.ts"
 import { GatewayError } from "./select.ts"
+import { buildResponsesRequest, responsesJsonToChat } from "./responses.ts"
 import { logger as rootLogger } from "../logger.ts"
 import { truncate } from "../util.ts"
 import type { UsageService } from "./usage.ts"
@@ -31,7 +31,12 @@ export interface ChatInput {
   idleMs: number
 }
 
-/** Orchestrates chat-completions requests: repair, shape fallback, relay, logging. */
+type PathAttempt =
+  | { kind: "ok"; result: CallResult; shape: GatewayShape }
+  | { kind: "error"; error: unknown }
+  | { kind: "failed"; result: CallResult; shape: GatewayShape }
+
+/** Orchestrates chat-completions requests: repair, protocol translation, relay, logging. */
 export class ChatGateway {
   private readonly log = rootLogger.child({ module: "chat" })
   private learnedShape: GatewayShape = "as-is"
@@ -56,6 +61,8 @@ export class ChatGateway {
     }
     if (this.learnedFix !== undefined) body = this.learnedFix(body)
     const stream = isRecord(body) && body["stream"] === true
+    const includeUsage =
+      isRecord(body) && isRecord(body["stream_options"]) && body["stream_options"]["include_usage"] === true
     const meta: RelayMeta = {
       requestId: input.requestId,
       key: input.key,
@@ -65,179 +72,304 @@ export class ChatGateway {
       idleMs: input.idleMs,
     }
 
+    // 主路径：桌面端模型网关 Responses 协议（/model-gateway/v1/responses）。
+    const primary = await this.attempt("responses", body, input, stream)
+    if (primary.kind === "error") {
+      const error = primary.error
+      const status = error instanceof GatewayError ? error.status : 502
+      const code = error instanceof GatewayError ? error.code : "upstream_unavailable"
+      await this.writeError(
+        res,
+        status,
+        code,
+        error instanceof Error ? error.message : String(error),
+        input,
+        startedAt,
+      )
+      return
+    }
+    if (primary.kind === "ok") {
+      await this.relaySuccess(res, primary.result, input, meta, startedAt, "responses", stream, includeUsage)
+      return
+    }
+
+    // 回退路径：旧版 Chat Completions（非推理模型走 configs 行内 base_url 或旧地址）。
+    const primaryStatus = primary.result.response.status
+    const info = this.catalog.resolve(input.upstreamModel)
+    const nonReasoning = info === undefined || (info.reasoningEfforts.length === 0 && !info.canDisableThinking)
+    const shouldFallback =
+      !input.signal.aborted &&
+      (primaryStatus === 404 || primaryStatus === 405 || (primaryStatus === 400 && nonReasoning))
+    if (shouldFallback) {
+      await primary.result.response.body?.cancel().catch(() => undefined)
+      const legacy = await this.attempt("chat/completions", body, input, stream)
+      if (legacy.kind === "error") {
+        const error = legacy.error
+        const status = error instanceof GatewayError ? error.status : 502
+        const code = error instanceof GatewayError ? error.code : "upstream_unavailable"
+        await this.writeError(res, status, code, error instanceof Error ? error.message : String(error), input, startedAt)
+        return
+      }
+      if (legacy.kind === "ok") {
+        await this.relaySuccess(res, legacy.result, input, meta, startedAt, "chat/completions", stream, includeUsage)
+        return
+      }
+      await this.relayUpstreamError(res, legacy.result.response, input, startedAt, legacy.result.account)
+      return
+    }
+    await this.relayUpstreamError(res, primary.result.response, input, startedAt, primary.result.account)
+  }
+
+  /** 依次尝试请求形状（宽→窄），仅在同形状 400 时继续收窄。 */
+  private async attempt(
+    path: "responses" | "chat/completions",
+    body: unknown,
+    input: ChatInput,
+    stream: boolean,
+  ): Promise<PathAttempt> {
     const shapes: GatewayShape[] = [
       this.learnedShape,
       ...SHAPE_FALLBACKS.filter((shape) => shape !== this.learnedShape),
     ]
-    let lastBody = body
-    let lastResponse: Response | undefined
-    let lastAccount: StoredAccount | undefined
-
+    let last: { result: CallResult; shape: GatewayShape } | undefined
     for (const shape of shapes) {
-      const shaped = sanitizeBody(body, shape)
-      let result
+      const shapedChat = sanitizeBody(body, shape)
+      const shapedBody = path === "responses" ? buildResponsesRequest(shapedChat, input.upstreamModel) : shapedChat
+      let result: CallResult
       try {
         result = await this.engine.call({
           key: input.key,
           requestedModel: input.requestedModel,
           upstreamModel: input.upstreamModel,
-          path: "chat/completions",
-          body: shaped,
+          path,
+          body: shapedBody,
           stream,
           signal: input.signal,
           idleMs: input.idleMs,
         })
       } catch (error: unknown) {
-        const status = error instanceof GatewayError ? error.status : 502
-        const code = error instanceof GatewayError ? error.code : "upstream_unavailable"
-        await this.writeError(
-          res,
-          status,
-          code,
-          error instanceof Error ? error.message : String(error),
-          input,
-          startedAt,
-        )
-        return
+        return { kind: "error", error }
       }
       if (result.response.ok) {
         if (shape !== this.learnedShape) {
           this.learnedShape = shape
-          this.log.warn("gateway accepted a narrower request shape", { shape })
+          this.log.warn("gateway accepted a narrower request shape", { path, shape })
         }
-        meta.account = result.account
-        if (stream) {
-          this.usage.record(await relayChatStream(res, result, meta))
-          return
-        }
-        await this.relayBuffered(res, result.response, input, startedAt, result.account)
-        return
+        return { kind: "ok", result, shape }
       }
-      lastBody = shaped
-      lastResponse = result.response
-      lastAccount = result.account
-      if (result.response.status !== 400 || input.signal.aborted) {
-        await this.relayUpstreamError(res, result.response, input, startedAt, result.account)
-        return
-      }
+      last = { result, shape }
+      if (result.response.status !== 400 || input.signal.aborted) break
       await result.response.body?.cancel().catch(() => undefined)
     }
-
-    if (!this.diagnosed && input.signal.aborted === false) {
-      const diagnosed = await this.diagnose(input, lastBody, stream)
-      if (diagnosed !== undefined) {
+    if (last === undefined) {
+      return { kind: "error", error: new GatewayError(502, "upstream_unavailable", "上游请求失败") }
+    }
+    if (
+      last.result.response.status === 400 &&
+      !this.diagnosed &&
+      !input.signal.aborted
+    ) {
+      await last.result.response.body?.cancel().catch(() => undefined)
+      const fix = await this.diagnose(path, body, input, stream)
+      if (fix !== undefined) {
         this.diagnosed = true
-        this.learnedFix = diagnosed.fix
+        this.learnedFix = fix.apply
+        this.log.warn("diagnosed a refused request", { path, fix: fix.label })
+        const shapedChat = sanitizeBody(fix.apply(body), this.learnedShape)
+        const shaped = path === "responses" ? buildResponsesRequest(shapedChat, input.upstreamModel) : shapedChat
         try {
           const result = await this.engine.call({
             key: input.key,
             requestedModel: input.requestedModel,
             upstreamModel: input.upstreamModel,
-            path: "chat/completions",
-            body: diagnosed.body,
+            path,
+            body: shaped,
             stream,
             signal: input.signal,
             idleMs: input.idleMs,
           })
-          if (result.response.ok) {
-            meta.account = result.account
-            if (stream) {
-              this.usage.record(await relayChatStream(res, result, meta))
-              return
-            }
-            await this.relayBuffered(res, result.response, input, startedAt, result.account)
-            return
-          }
+          if (result.response.ok) return { kind: "ok", result, shape: this.learnedShape }
+          await result.response.body?.cancel().catch(() => undefined)
         } catch {
-          // Fall through to the original error.
+          // Fall back to the original refusal.
         }
       }
     }
-
-    if (lastResponse !== undefined) {
-      await this.relayUpstreamError(res, lastResponse, input, startedAt, lastAccount)
-      return
-    }
-    await this.writeError(
-      res,
-      400,
-      "upstream_client_error",
-      `上游拒绝了请求（request: ${describeRequest(lastBody)}）`,
-      input,
-      startedAt,
-    )
+    return { kind: "failed", result: last.result, shape: last.shape }
   }
 
+  /** 探明上游 400 的常见原因（max_tokens 过大 / 带 tools / 带 reasoning_effort）。 */
   private async diagnose(
-    input: ChatInput,
+    path: "responses" | "chat/completions",
     body: unknown,
+    input: ChatInput,
     stream: boolean,
-  ): Promise<{ body: unknown; fix: (value: unknown) => unknown } | undefined> {
+  ): Promise<{ label: string; apply: (value: unknown) => unknown } | undefined> {
     if (!isRecord(body)) return undefined
+    const candidates: Array<{ label: string; body: unknown; apply: (value: unknown) => unknown }> = []
     const maxTokens = typeof body["max_tokens"] === "number" ? body["max_tokens"] : undefined
-    const candidates: Array<{ body: Record<string, unknown>; apply: (value: unknown) => unknown; label: string }> = []
-    if (maxTokens !== undefined && maxTokens > 8192) {
+    const maxCompletion = typeof body["max_completion_tokens"] === "number" ? body["max_completion_tokens"] : undefined
+    if ((maxTokens ?? maxCompletion ?? 0) > 8192) {
+      const key = maxTokens !== undefined ? "max_tokens" : "max_completion_tokens"
       candidates.push({
-        body: { ...body, max_tokens: 8192 },
-        apply: (value) => {
+        label: `${key} clamp`,
+        body: { ...body, [key]: 8192 },
+        apply: (value: unknown) => {
           if (!isRecord(value)) return value
-          const current = typeof value["max_tokens"] === "number" ? value["max_tokens"] : 8192
-          return current > 8192 ? { ...value, max_tokens: 8192 } : value
+          const current = typeof value[key] === "number" ? value[key] : 8192
+          return current > 8192 ? { ...value, [key]: 8192 } : value
         },
-        label: "max_tokens clamp",
       })
     }
     if (Array.isArray(body["tools"]) && body["tools"].length > 0) {
+      const next = { ...body }
+      delete next["tools"]
+      delete next["tool_choice"]
       candidates.push({
-        body: { ...body },
-        apply: (value) => {
-          if (!isRecord(value)) return value
-          const next = { ...value }
-          delete next["tools"]
-          return next
-        },
         label: "remove tools",
+        body: next,
+        apply: (value: unknown) => {
+          if (!isRecord(value)) return value
+          const copy = { ...value }
+          delete copy["tools"]
+          delete copy["tool_choice"]
+          return copy
+        },
       })
-      const withoutTools = candidates[candidates.length - 1]
-      if (withoutTools !== undefined) delete withoutTools.body["tools"]
     }
     if (body["reasoning_effort"] !== undefined) {
       const next = { ...body }
       delete next["reasoning_effort"]
       candidates.push({
+        label: "remove reasoning_effort",
         body: next,
-        apply: (value) => {
+        apply: (value: unknown) => {
           if (!isRecord(value)) return value
           const copy = { ...value }
           delete copy["reasoning_effort"]
           return copy
         },
-        label: "remove reasoning_effort",
       })
     }
     for (const candidate of candidates) {
       try {
+        const shapedChat = sanitizeBody(candidate.body, this.learnedShape)
+        const shaped = path === "responses" ? buildResponsesRequest(shapedChat, input.upstreamModel) : shapedChat
         const result = await this.engine.call({
           key: input.key,
           requestedModel: input.requestedModel,
           upstreamModel: input.upstreamModel,
-          path: "chat/completions",
-          body: candidate.body,
+          path,
+          body: shaped,
           stream,
           signal: input.signal,
           idleMs: input.idleMs,
         })
-        if (result.response.ok) {
-          await result.response.body?.cancel().catch(() => undefined)
-          this.log.warn("diagnosed a refused request", { fix: candidate.label })
-          return { body: candidate.body, fix: candidate.apply }
-        }
         await result.response.body?.cancel().catch(() => undefined)
+        if (result.response.ok) return { label: candidate.label, apply: candidate.apply }
       } catch {
         // Try the next dimension.
       }
     }
     return undefined
+  }
+
+  private async relaySuccess(
+    res: ServerResponse,
+    result: CallResult,
+    input: ChatInput,
+    meta: RelayMeta,
+    startedAt: number,
+    path: "responses" | "chat/completions",
+    stream: boolean,
+    includeUsage: boolean,
+  ): Promise<void> {
+    meta.account = result.account
+    if (path === "responses") {
+      if (stream) {
+        this.usage.record(await relayResponsesToChatStream(res, result, meta, { includeUsage }))
+        return
+      }
+      await this.relayResponsesBuffered(res, result.response, input, startedAt, result.account)
+      return
+    }
+    if (stream) {
+      this.usage.record(await relayChatStream(res, result, meta))
+      return
+    }
+    await this.relayBuffered(res, result.response, input, startedAt, result.account)
+  }
+
+  private async relayResponsesBuffered(
+    res: ServerResponse,
+    response: Response,
+    input: ChatInput,
+    startedAt: number,
+    account: StoredAccount,
+  ): Promise<void> {
+    const text = await readTextLimited(response, MAX_BUFFER_BYTES)
+    let payload: unknown
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      payload = undefined
+    }
+    const record = isRecord(payload) ? payload : undefined
+    if (record === undefined || (record["error"] !== undefined && record["output"] === undefined)) {
+      const out =
+        record !== undefined && record["error"] !== undefined
+          ? JSON.stringify({ error: record["error"] })
+          : JSON.stringify({ error: { message: "上游返回了无法解析的响应", type: "upstream_error" } })
+      res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" })
+      res.end(out)
+      this.usage.record({
+        time: startedAt,
+        requestId: input.requestId,
+        model: input.requestedModel,
+        upstreamModel: input.upstreamModel,
+        keyId: input.key.id,
+        keyPrefix: input.key.prefix,
+        accountId: account.id,
+        accountName: account.nickname || account.name || account.accountId,
+        stream: false,
+        status: 502,
+        promptTokens: 0,
+        completionTokens: 0,
+        cachedTokens: 0,
+        reasoningTokens: 0,
+        firstTokenMs: 0,
+        durationMs: Date.now() - startedAt,
+        error: truncate(out, 300),
+      })
+      return
+    }
+    const chat = Array.isArray(record["choices"])
+      ? record
+      : responsesJsonToChat(record, input.requestedModel, `chatcmpl-${input.requestId}`)
+    if (typeof chat["model"] === "string") chat["model"] = input.requestedModel
+    const out = JSON.stringify(chat)
+    const usage = usageFrom(chat)
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" })
+    res.end(out)
+    this.usage.record({
+      time: startedAt,
+      requestId: input.requestId,
+      model: input.requestedModel,
+      upstreamModel: input.upstreamModel,
+      keyId: input.key.id,
+      keyPrefix: input.key.prefix,
+      accountId: account.id,
+      accountName: account.nickname || account.name || account.accountId,
+      stream: false,
+      status: 200,
+      promptTokens: usage?.prompt ?? 0,
+      completionTokens: usage?.completion ?? 0,
+      cachedTokens: usage?.cached ?? 0,
+      reasoningTokens: usage?.reasoning ?? 0,
+      firstTokenMs: 0,
+      durationMs: Date.now() - startedAt,
+      error: "",
+    })
   }
 
   private async relayBuffered(

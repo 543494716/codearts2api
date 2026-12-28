@@ -91,6 +91,9 @@ export class GatewayEngine {
       if (request.signal.aborted) controller.abort()
       else request.signal.addEventListener("abort", onAbort, { once: true })
 
+      // 每个模型凭据首次推理前确保账号已迁移额度中心（幂等，失败不阻断）。
+      await this.deps.accounts.ensureBillingMigration(account.id, session)
+
       let response: Response
       try {
         response = await this.deps.client.inference(request.path, session, request.body, controller.signal)
@@ -105,6 +108,14 @@ export class GatewayEngine {
 
       if (response.status === 401) {
         const text = await readTextLimited(response)
+        // 账号被平台封禁（API_KEY_DISABLED）：重取凭据没有意义，直接冷却该账号并换下一个。
+        if (/API_KEY_DISABLED|已被封禁|disabled for violating/iu.test(text)) {
+          lastError = `HTTP 401: ${truncate(text, 300)}`
+          this.deps.accounts.markFailed(account.id, lastError, 300)
+          skip.add(account.id)
+          request.signal.removeEventListener("abort", onAbort)
+          continue
+        }
         try {
           account = await this.deps.accounts.refreshCredential(account.id)
           session = this.deps.accounts.sessionFor(account)
