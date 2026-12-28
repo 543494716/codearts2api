@@ -297,6 +297,7 @@ export class LingxiClient {
     sessionId: string,
     text: string,
     signal?: AbortSignal,
+    effort?: string,
   ): Promise<LingxiRun> {
     const data = await this.call<{ run_id?: string; group_id?: string }>(
       auth,
@@ -316,6 +317,7 @@ export class LingxiClient {
           permission_mode: "default",
           current_mode: "agent",
           browser_plugin_enabled: false,
+          ...(effort !== undefined ? { reasoning_effort: effort } : {}),
         },
       },
       {},
@@ -328,12 +330,7 @@ export class LingxiClient {
   }
 
   /** 取会话（缓存）+ 领新 run，并上报 running。 */
-  async startRun(
-    auth: LingxiAuth,
-    model: string,
-    text: string,
-    signal?: AbortSignal,
-  ): Promise<LingxiRun> {
+  async startRun(auth: LingxiAuth, model: string, text: string, signal?: AbortSignal): Promise<LingxiRun> {
     let sessionId: string
     try {
       sessionId = await this.ensureSession(auth, model, signal)

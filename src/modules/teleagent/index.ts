@@ -864,21 +864,6 @@ export async function createTeleagent(options: { dataDir: string }): Promise<Par
     return null
   }
 
-  /**
-   * 每日模型名校验：静态目录无需刷新，但请求的模型名（含别名/中文名）必须对上目录，
-   * 对不上直接回 400，而不是让上游以含义不明的错误拒收。
-   */
-  const modelCheck = createDailyModelCheck({
-    bare: (requested) => {
-      for (const prefix of [TELEAGENT_PREFIX, ...TELEAGENT_ALIASES]) {
-        if (requested.startsWith(`${prefix}/`)) return requested.slice(prefix.length + 1)
-      }
-      return requested
-    },
-    names: () => MODELS.map((model) => model.id),
-    matches: (bare) => isKnownModel(canonicalModel(bare)),
-  })
-
   async function handleChat(res: ServerResponse, body: any, model: string, signal?: AbortSignal): Promise<void> {
     const account = pickChatAccount()
     if (!account) {
@@ -888,10 +873,6 @@ export async function createTeleagent(options: { dataDir: string }): Promise<Par
           type: "login_required",
         },
       })
-      return
-    }
-    if (await modelCheck.rejectMismatch(res, model)) {
-      console.warn(`[teleagent] 模型名与上游目录不一致：${model}（可用 ${modelCheck.names().length} 个）`)
       return
     }
     const suffix = stripPrefix(model)

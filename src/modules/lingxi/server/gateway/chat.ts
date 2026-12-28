@@ -8,6 +8,7 @@ import {
   completionOf,
   deltaFor,
   mergeToolDeltas,
+  reasoningEffortOf,
   rewriteBody,
   toolCallsFrom,
   usageOf,

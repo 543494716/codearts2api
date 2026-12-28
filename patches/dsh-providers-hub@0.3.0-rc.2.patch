@@ -81,3 +81,102 @@ index 79618a17cab6f295b68982b516f0be2b44cce3e5..5059e564061549ca9e1acabaf7b5a950
                              }],
                      },
                  };
+diff --git a/lib/openai-gateway/server.js b/lib/openai-gateway/server.js
+--- a/lib/openai-gateway/server.js
++++ b/lib/openai-gateway/server.js
+@@ -596,6 +596,50 @@ export function createOpenAiGateway(options) {
+             'access-control-allow-origin': '*',
+         });
+     };
++
++    /**
++     * ★ 延迟写 200 SSE 头到首帧之后：预取上游流首帧，成功后回放（含首帧）给下游
++     * SSE 生成器。首帧前上游失败（如 Marvis 403 `4100406 非法请求` 内容过滤）时，
++     * 若已发 200 只能塞一个 SSE error 帧，CodeBuddy 等客户端按「空响应」显示
++     * 「模型本次未返回任何内容」。不写头则交给 withRequest → failureToOpenAiError
++     * 转真实 4xx + JSON，客户端才能显示上游原因。
++     *
++     * ⚠️ 两种失败都要转：① 迭代器直接抛错；② 首帧本身是 `finish` 错误块
++     * （LlmRuntime 会把适配器抛出的错误包成 `{type:'finish',reason:{kind:'error',failure}}`，
++     * 不抛出）。②漏掉的话补丁等于没生效 —— 首帧被判为「成功」仍写 200。
++     */
++    const primeStreamHead = async (stream) => {
++        const iterator = stream[Symbol.asyncIterator]();
++        let first;
++        try {
++            first = await iterator.next();
++        }
++        catch (error) {
++            try { await iterator.return?.(); } catch { /* 关闭失败忽略 */ }
++            throw error;
++        }
++        if (!first.done && first.value !== null && typeof first.value === 'object'
++            && first.value.type === 'finish'
++            && (first.value.reason?.kind === 'error' || first.value.reason?.kind === 'aborted')) {
++            try { await iterator.return?.(); } catch { /* 关闭失败忽略 */ }
++            const failure = first.value.reason?.failure ?? {};
++            const message = typeof failure.message === 'string' && failure.message !== ''
++                ? failure.message
++                : 'DSH model request failed';
++            const status = upstreamStatusOrFallback(failure.status);
++            const code = typeof failure.code === 'string' && failure.code !== '' ? failure.code : 'upstream_error';
++            throw new OpenAiGatewayError(message, status, 'server_error', code);
++        }
++        return (async function* () {
++            if (first.done) return;
++            yield first.value;
++            for (;;) {
++                const step = await iterator.next();
++                if (step.done) break;
++                yield step.value;
++            }
++        })();
++    };
+     /**
+      * 档位被「翻译」或「丢弃」时记一条日志。
+      *
+@@ -656,6 +700,8 @@ export function createOpenAiGateway(options) {
+             if (body.stream === true) {
+                 if (route.provider === 'modelscope')
+                     stream = await primeModelscopeStream(stream);
++                else
++                    stream = await primeStreamHead(stream);
+                 writeSseHead(response);
+                 // ⚠️⚠️ 同 `handleResponses` 的缺陷（Gitee issue IKQODR 缺陷 1 §4.3）：
+                 //
+@@ -730,6 +776,8 @@ export function createOpenAiGateway(options) {
+             if (body.stream === true) {
+                 if (route.provider === 'modelscope')
+                     stream = await primeModelscopeStream(stream);
++                else
++                    stream = await primeStreamHead(stream);
+                 writeSseHead(response);
+                 // ⚠️⚠️ 必须区分「循环为什么结束」（Gitee issue IKQODR 缺陷 1，用户报障）：
+                 //
+diff --git a/lib/marvis-identity.js b/lib/marvis-identity.js
+--- a/lib/marvis-identity.js
++++ b/lib/marvis-identity.js
+@@ -104,11 +104,21 @@ export const MARVIS_BLOCKED_IDENTITY_REWRITES = [
+         //    「装饰性条件」，留着会让后来者以为两层判据都在承重。
+         // 前瞻**不消费字符** ⇒ 满足「零内容损失」。
+         find: /You\s+are\s+an?\s+AI\s+coding\s+assistant(?=\s*(?:,|[.:;!?。！？；]|$))/gi,
+-        replace: 'You are an AI agent for coding work',
++        replace: 'You are an AI coding agent',
+         note: '2026-11-16 实发：原文（含/不含尾句点）与裸句均 403/4100406；'
+-            + '`You are an AI agent for coding work` 200（带/不带尾句点、后面接 `, powered by …` 均 200）。'
++            + '`You are an AI coding agent` 200（带/不带尾句点、后面接 `, powered by …` 均 200）。'
+             + '⚠️ 这是 DSH 身份句过完共用登记表之后的产物 ⇒ 本节就是「现行管线失效」那条腿。',
+     },
++    {
++        // ⚠️ 2026-12-28 实测：上一版替换产物 `You are an AI agent for coding work` 已被 marvis
++        // 网关重新拉黑（403 / 4100406）；`You are an AI coding assistant` 原文同样仍在黑名单，
++        // 而 `You are an AI coding agent` 实测 200（含 `, powered by <model> model.` 尾句、
++        // 连续 3 次放行）。本规则兜住**仍带着旧替换产物**的历史/其它客户端 system。
++        find: /You\s+are\s+an?\s+AI\s+agent\s+for\s+coding\s+work(?=\s*(?:,|[.:;!?。！？；]|$))/gi,
++        replace: 'You are an AI coding agent',
++        note: '2026-12-28 实测：`You are an AI agent for coding work`（含尾句点/接 `, powered by …`）'
++            + '全部 403/4100406；替换值 `You are an AI coding agent` 3/3 次 200。',
++    },
+     {
+         // Claude Code 身份句（含登记表产物）。同样**只换本体**（理由见上一条）。
+         //

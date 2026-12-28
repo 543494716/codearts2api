@@ -36,7 +36,6 @@ export const routes: RouteObject[] = [
   { path: "/inkstone", element: <InkstonePage /> },
   { path: "/codar", element: <CodarPage /> },
   { path: "/atomcode", element: <AtomCodePage /> },
-  { path: "/scnet", element: <ScnetPage /> },
   { path: "/plugins", element: <PluginsPage /> },
   { path: "/settings", element: <Navigate to="/channels?openSettings=network" replace /> },
   { path: "*", element: <Navigate to="/overview" replace /> },

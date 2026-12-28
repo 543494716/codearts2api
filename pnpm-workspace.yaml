@@ -26,10 +26,19 @@ overrides:
 minimumReleaseAge: 0
 
 # 上游补丁：**唯一**允许偏离上游源码的地方（`patches/`，由 `pnpm patch` 产出）。
-# 当前补丁修 `lib/openai-gateway/stream.js` 的「首帧判据」：上游用
-# `sentArguments.length === 0` 判首帧，名字先到、参数为空时该判据在后续每帧都成立
-# ⇒ 重复下发 `id` / `function.name` ⇒ OpenAI 兼容客户端 `name += delta.name`
-# 拼出 `BashBashBash…`，工具表里没有该名字（`does not exist in the current tool set`）。
+# 当前补丁有三段：
+# ① `lib/openai-gateway/stream.js` 的「首帧判据」：上游用
+#    `sentArguments.length === 0` 判首帧，名字先到、参数为空时该判据在后续每帧都成立
+#    ⇒ 重复下发 `id` / `function.name` ⇒ OpenAI 兼容客户端 `name += delta.name`
+#    拼出 `BashBashBash…`，工具表里没有该名字（`does not exist in the current tool set`）。
+# ② `lib/openai-gateway/server.js` 的「延迟写 200 SSE 头到首帧之后」：上游流在首帧前
+#    抛错（如 Marvis 403 `4100406 非法请求`）时，原先已发 200 只能塞 SSE error 帧，
+#    客户端按「空响应」显示「模型本次未返回任何内容」；预取首帧后再写头，首帧前失败
+#    交给 withRequest 转真实 4xx + JSON，客户端才能显示上游原因。
+# ③ `lib/marvis-identity.js` 的「被拉黑身份句替换表」：旧替换产物
+#    `You are an AI agent for coding work` 已被 marvis 网关重新拉黑（实测 403/4100406），
+#    而 `You are an AI coding agent` 实测 200；表内替换值改为后者，并新增一条规则兜住
+#    历史/其它客户端 system 里残留的旧产物。
 # ⚠️ 升级上游 commit 后，此补丁的上下文会漂移：先删掉本段与 `patches/` 里的补丁，
 #    在干净上游上确认问题是否仍在，确实仍在才重打（`pnpm patch` → 改 → `pnpm patch-commit`）。
 patchedDependencies:

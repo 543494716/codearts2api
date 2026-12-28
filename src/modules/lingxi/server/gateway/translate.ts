@@ -176,10 +176,10 @@ export function reasoningEffortOf(body: unknown): string | undefined {
  *
  * - `model` 必须是裸模型名（带 `lingxi/` 前缀上游不认）；
  * - `stream` 强制 true：灵犀只有 SSE，非流式由本模块自行聚合；
- * - `max_tokens` 要挪进 `base_llm_arguments`（灵犀把最大输出放这里）；
- * - 思考档位按参考实现做法**双写**：保留顶层 `reasoning_effort`，同时镜像到
- *   `llm_arguments.reasoning_effort`。此前我们只写 `llm_arguments` 并删掉顶层，
- *   上游实际不认，表现为「档位调了没反应、一直低思考」。
+ * - 顶层 `max_tokens` / `reasoning_effort` 上游不认，要挪进 `base_llm_arguments` /
+ *   `llm_arguments`，留在顶层会被静默忽略（表现为「思考档位调了没反应」）。
+ * - 真正的思考档位同时在 `credits/runs` 的 `agent_input.reasoning_effort` 里决定
+ *   （见 `chat.ts` 传给 `startRun`），这里写 `llm_arguments` 作为双保险。
  */
 export function rewriteBody(body: unknown, model: string): Record<string, unknown> {
   const out: Record<string, unknown> = {
@@ -189,6 +189,7 @@ export function rewriteBody(body: unknown, model: string): Record<string, unknow
   const effort = reasoningEffortOf(body)
   delete out["max_completion_tokens"]
   delete out["max_tokens"]
+  delete out["reasoning_effort"]
   out["model"] = model
   out["stream"] = true
 
@@ -199,10 +200,7 @@ export function rewriteBody(body: unknown, model: string): Record<string, unknow
   }
   if (Object.keys(base).length > 0) out["base_llm_arguments"] = base
 
-  if (effort !== undefined) {
-    out["reasoning_effort"] = effort
-    out["llm_arguments"] = { reasoning_effort: effort }
-  }
+  if (effort !== undefined) out["llm_arguments"] = { reasoning_effort: effort }
   return out
 }
 

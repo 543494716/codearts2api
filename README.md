@@ -241,7 +241,11 @@ channels:
 
 「平行渠道」是在上游 Jet Hub 之外、由本仓库**自带业务层**的渠道：它不走上游插件网关，
 而是把 `/v1/chat/completions` 里 `model` 以特定前缀（如 `astudio2/`）开头的请求**分流到
-本仓库自己的网关**，其余请求仍反代 8326。当前有 `astudio2`、`lingxi`、`kuku`、`dumate`
+本仓库自己的网关**，其余请求仍反代 8326（该网关由 `patches/dsh-providers-hub@0.3.0-rc.2.patch`
+修补两处：流式首帧前上游失败时先于 200 SSE 头返回真实 4xx JSON，并把 marvis 适配器里
+**已被上游重新拉黑的 system 身份句替换值**（旧值 `You are an AI agent for coding work` 现也返回
+403/4100406，换成 `You are an AI coding agent`）更新到当前放行措辞——否则 CodeBuddy 的 system
+首句经改写后仍被拒，客户端只显示「模型本次未返回任何内容」而不是真实上游原因）。当前有 `astudio2`、`lingxi`、`kuku`、`dumate`
 四个平行渠道，模型 ID 形如 `astudio2/<slug>`、`lingxi/<slug>`、`kuku/<slug>`、
 `dumate/<slug>`（如 `lingxi/glm-5.3`、`kuku/auto`、`dumate/deepseek-v41-flash`），同样带
 渠道前缀、走 `/v1` 与网关 Key。管理入口在「渠道管理 → 左侧 rail 的『平行渠道』」分组里。

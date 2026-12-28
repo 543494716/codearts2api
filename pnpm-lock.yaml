@@ -9,7 +9,7 @@ overrides:
 
 patchedDependencies:
   dsh-providers-hub@0.3.0-rc.2:
-    hash: 5cfd8647bda25421ef8204748b1390c77f6c77c67cb8fd52859f33c680ad907e
+    hash: a6a72a422bd733cf6a673b29f82d4e223610a4895a74fcf62789fe8e69c7f9de
     path: patches/dsh-providers-hub@0.3.0-rc.2.patch
 
 importers:
@@ -42,7 +42,7 @@ importers:
         version: 1.4.7
       dsh-providers-hub:
         specifier: git+https://github.com/iJetLi/dsh-providers-hub.git#124dd7e399b37aec96ee820786981f2fb1272c7d
-        version: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/124dd7e399b37aec96ee820786981f2fb1272c7d(patch_hash=5cfd8647bda25421ef8204748b1390c77f6c77c67cb8fd52859f33c680ad907e)(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0)
+        version: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/124dd7e399b37aec96ee820786981f2fb1272c7d(patch_hash=a6a72a422bd733cf6a673b29f82d4e223610a4895a74fcf62789fe8e69c7f9de)(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0)
       express:
         specifier: ^5.3.0
         version: 5.3.0
@@ -3471,7 +3471,7 @@ snapshots:
 
   dom-accessibility-api@0.5.16: {}
 
-  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/124dd7e399b37aec96ee820786981f2fb1272c7d(patch_hash=5cfd8647bda25421ef8204748b1390c77f6c77c67cb8fd52859f33c680ad907e)(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0):
+  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/124dd7e399b37aec96ee820786981f2fb1272c7d(patch_hash=a6a72a422bd733cf6a673b29f82d4e223610a4895a74fcf62789fe8e69c7f9de)(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0):
     dependencies:
       '@deepseek-ai/cordis': 4.1.0
       '@deepseek-ai/cosmokit': 1.9.0
