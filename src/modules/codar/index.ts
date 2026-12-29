@@ -52,6 +52,13 @@ import {
   type CodarCreds,
 } from "./protocol.ts"
 import { extractSecrets, identityOf, importToken } from "./session.ts"
+import {
+  headerValue,
+  parseSessionBindings,
+  sessionKeyOf,
+  trimSessionBindings,
+  type SessionBindingRecord,
+} from "./session-binding.ts"
 
 const MAX_ACCOUNTS = 20
 const DEFAULT_CHECKIN_HOUR = 9
@@ -252,6 +259,61 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
       accountId: identityOf(creds),
     }
     store.touch()
+  }
+
+  /* ------------------------------------------------------- 会话-账号强制绑定 */
+
+  /** 读取持久化的会话绑定表（key 为会话标识摘要）。 */
+  function sessionBindings(): Record<string, SessionBindingRecord> {
+    return parseSessionBindings(store.state.extra["sessionBindings"])
+  }
+
+  /** 写回绑定表（超上限按 LRU 淘汰）并触发防抖落盘。 */
+  function writeSessionBindings(next: Record<string, SessionBindingRecord>): void {
+    store.state.extra = { ...store.state.extra, sessionBindings: trimSessionBindings(next) }
+    store.touch()
+  }
+
+  /** 绑定账号当前不可用的原因；可用时返回空串。 */
+  function bindingUnavailableReason(account: StoredAccount | undefined): string {
+    if (account === undefined) return "账号已删除"
+    if (!account.enabled) return "账号已停用"
+    if (account.status?.["restricted"] === true) {
+      const detail = typeof account.status["restrictedReason"] === "string" ? account.status["restrictedReason"].trim() : ""
+      return detail !== "" ? `账号受限（${detail}）` : "账号受限"
+    }
+    if (credsOf(account).token === "") return "账号缺少有效令牌"
+    return ""
+  }
+
+  /** 账号的可读名称（用于错误文案）。 */
+  function accountLabelOf(account: StoredAccount | undefined, fallback = ""): string {
+    if (account === undefined) return fallback
+    return account.name.trim() !== "" ? account.name : labelOf(credsOf(account))
+  }
+
+  /** 清空全部会话绑定，返回清掉的条数。 */
+  function clearAllSessionBindings(): number {
+    const count = Object.keys(sessionBindings()).length
+    writeSessionBindings({})
+    return count
+  }
+
+  /** 读取请求头里显式指定的账号（X-Codar-Account，支持 id/名称/用户名/accountId）。 */
+  function explicitAccountFromHeaders(headers: Record<string, any> | undefined): StoredAccount | undefined {
+    const raw = headerValue(headers, "x-codar-account")
+    if (raw === "") return undefined
+    const wanted = raw.toLowerCase()
+    const accounts = store.state.accounts
+    return (
+      accounts.find((account) => account.id.toLowerCase() === wanted) ??
+      accounts.find((account) => account.name.trim().toLowerCase() === wanted) ??
+      accounts.find((account) => {
+        const creds = credsOf(account)
+        return [creds.username, creds.displayName, creds.uid].some((item) => item.toLowerCase() === wanted)
+      }) ??
+      accounts.find((account) => String(account.meta?.["accountId"] ?? "").toLowerCase() === wanted)
+    )
   }
 
   function settingsView(): Record<string, any> {
@@ -813,6 +875,9 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
     clearRequestBlocklist() {
       return clearRequestBlocklist()
     },
+    clearSessionBindings() {
+      return { ok: true as const, cleared: clearAllSessionBindings() }
+    },
     accounts() {
       return accountViews()
     },
@@ -1089,22 +1154,205 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
     return { ok: true, cleared }
   }
 
-  function pickChatAccount(): StoredAccount | undefined {
-    const usable = enabledAccounts()
-    if (usable.length === 0) return undefined
+  /**
+   * 新会话的选号规则：
+   * - 开启轮换：按启用账号列表（store 顺序）循环，游标 `roundRobin` 指向下一个待分配账号；
+   * - 未开启轮换：使用指定账号（selectedAccountId），不存在时退到第一个启用账号。
+   */
+  function pickNewSessionAccount(usable: StoredAccount[]): StoredAccount {
     if (settingsView()["rotate"]) {
+      const index = roundRobin % usable.length
       roundRobin = (roundRobin + 1) % usable.length
-      return usable[roundRobin]
+      return usable[index]
     }
     const selectedId = String(store.state.settings?.["selectedAccountId"] ?? "")
     return usable.find((account) => account.id === selectedId) ?? usable[0]
   }
 
-  async function handleChat(res: ServerResponse, body: any, model: string, signal?: AbortSignal): Promise<void> {
-    if (await modelCheck.rejectMismatch(res, model)) {
-      console.warn(`[codar] 模型名与上游目录不一致：${model}（可用 ${modelCheck.names().length} 个）`)
-      return
+  /** 会话-账号冲突错误（409）：同一会话只允许使用首次绑定的账号。 */
+  function sessionConflict(
+    bound: StoredAccount | undefined,
+    options: { unavailableReason?: string; attempted?: StoredAccount } = {},
+  ): { status: number; payload: Record<string, any> } {
+    const boundLabel = accountLabelOf(bound, "未知账号")
+    const attemptedLabel = options.attempted !== undefined ? accountLabelOf(options.attempted, "其他账号") : ""
+    const reason = options.unavailableReason ?? ""
+    const message =
+      reason !== ""
+        ? `会话已绑定账号「${boundLabel}」，但该账号当前不可用（${reason}）；为防止同一会话跨账号复用，已拒绝转发。请在管理页清除会话绑定后重试。`
+        : attemptedLabel !== ""
+          ? `会话已绑定账号「${boundLabel}」，拒绝切换到其他账号「${attemptedLabel}」（同一会话只允许使用一个账号）。`
+          : `会话已绑定账号「${boundLabel}」，拒绝切换到其他账号（同一会话只允许使用一个账号）。`
+    return {
+      status: 409,
+      payload: {
+        error: {
+          message,
+          type: "session_account_conflict",
+          code: "session_account_conflict",
+          boundAccountId: bound?.id ?? "",
+          boundAccount: boundLabel,
+          ...(attemptedLabel !== "" ? { attemptedAccount: attemptedLabel } : {}),
+        },
+      },
     }
+  }
+
+  type SessionAccountResolution =
+    | { ok: true; account: StoredAccount; sessionKey: string | null }
+    | { ok: false; status: number; payload: Record<string, any> }
+
+  /** 判别联合会话账号解析结果是否失败（后端 tsconfig 为 strict:false，统一用显式守卫收窄）。 */
+  function isSessionFailed(
+    value: SessionAccountResolution,
+  ): value is { ok: false; status: number; payload: Record<string, any> } {
+    return value.ok === false
+  }
+
+  /**
+   * 查询会话的已有绑定：
+   * - 未绑定 → 返回 null（由调用方按新会话选号）；
+   * - 已绑定且账号可用 → 沿用该账号并刷新 lastSeenAt；
+   * - 已绑定但账号不可用（删除/停用/受限/无令牌）→ 返回 409 冲突，绝不回退到其他账号。
+   */
+  function resolveBoundSession(sessionKey: string): SessionAccountResolution | null {
+    const bindings = sessionBindings()
+    const existing = bindings[sessionKey]
+    if (existing === undefined) return null
+    const bound = store.account(existing.accountId)
+    const reason = bindingUnavailableReason(bound)
+    if (bound === undefined || reason !== "") {
+      const conflict = sessionConflict(bound, { unavailableReason: reason })
+      return { ok: false, status: conflict.status, payload: conflict.payload }
+    }
+    existing.lastSeenAt = Date.now()
+    bindings[sessionKey] = existing
+    writeSessionBindings(bindings)
+    return { ok: true, account: bound, sessionKey }
+  }
+
+  /**
+   * 为「新会话」或无会话标识的请求选号：
+   * - 新会话：按轮换/指定规则分配账号，并把「会话 → 账号」绑定写入持久化绑定表；
+   * - 无会话标识：沿用原轮换/指定逻辑，但不建立绑定。
+   */
+  function assignNewSessionAccount(sessionKey: string | null): SessionAccountResolution {
+    const usable = enabledAccounts()
+    if (usable.length === 0) {
+      const restricted = store.state.accounts.some((item) => item.status?.["restricted"] === true)
+      return {
+        ok: false,
+        status: 401,
+        payload: {
+          error: {
+            message: restricted
+              ? "codar 没有可用账号：受限账号已停止调度，请在管理页手动解除受限或导入其他账号"
+              : "codar 渠道尚未登录账号，请在管理页 /codar 粘贴 JWT 令牌或从本机 Codar 客户端导入",
+            type: "login_required",
+          },
+        },
+      }
+    }
+    const account = pickNewSessionAccount(usable)
+    if (sessionKey === null) return { ok: true, account, sessionKey: null }
+    const bindings = sessionBindings()
+    const now = Date.now()
+    bindings[sessionKey] = { accountId: account.id, boundAt: now, lastSeenAt: now }
+    writeSessionBindings(bindings)
+    return { ok: true, account, sessionKey }
+  }
+
+  /**
+   * 上游调用前的最后一道校验：会话绑定必须仍然指向即将使用的账号，
+   * 且该账号仍然可用；否则返回冲突信息，调用方不得向任何上游发送请求。
+   */
+  function assertSessionBinding(
+    sessionKey: string | null,
+    account: StoredAccount,
+  ): { status: number; payload: Record<string, any> } | null {
+    if (sessionKey === null) return null
+    const record = sessionBindings()[sessionKey]
+    if (record === undefined) {
+      const conflict = sessionConflict(account, { unavailableReason: "会话绑定记录已丢失" })
+      return { status: conflict.status, payload: conflict.payload }
+    }
+    if (record.accountId !== account.id) {
+      const conflict = sessionConflict(store.account(record.accountId), { attempted: account })
+      return { status: conflict.status, payload: conflict.payload }
+    }
+    const reason = bindingUnavailableReason(account)
+    if (reason !== "") {
+      const conflict = sessionConflict(account, { unavailableReason: reason })
+      return { status: conflict.status, payload: conflict.payload }
+    }
+    return null
+  }
+
+  /**
+   * 请求头 `X-Codar-Account` 显式指定账号时的解析与强制绑定：
+   * - 账号不存在 → 400 account_not_found；
+   * - 会话已绑定其他账号 → 409 会话-账号冲突（绝不向上游发送）；
+   * - 会话未绑定 → 把会话绑定到指定账号（无会话标识时不写绑定）；
+   * - 指定账号不可用 → 409（已绑定）或 401/409（新会话）。
+   * 返回 null 表示未显式指定，按轮询/指定当前账号流程继续。
+   */
+  function resolveExplicitAccount(
+    sessionKey: string | null,
+    headers: Record<string, any> | undefined,
+  ): SessionAccountResolution | null {
+    const raw = headerValue(headers, "x-codar-account")
+    if (raw === "") return null
+    // 注意：调用方负责用 isSessionFailed 收窄判别联合。
+    const wanted = explicitAccountFromHeaders(headers)
+    if (wanted === undefined) {
+      return {
+        ok: false,
+        status: 400,
+        payload: {
+          error: {
+            message: `X-Codar-Account 指定的账号「${raw.slice(0, 64)}」不存在`,
+            type: "invalid_request_error",
+            code: "account_not_found",
+          },
+        },
+      }
+    }
+    if (sessionKey !== null) {
+      const bindings = sessionBindings()
+      const existing = bindings[sessionKey]
+      if (existing !== undefined && existing.accountId !== wanted.id) {
+        // 同一会话尝试调用第二个账号：立即报错，不向任何上游发送消息。
+        const conflict = sessionConflict(store.account(existing.accountId), { attempted: wanted })
+        return { ok: false, status: conflict.status, payload: conflict.payload }
+      }
+      const reason = bindingUnavailableReason(wanted)
+      if (reason !== "") {
+        const conflict = sessionConflict(wanted, { unavailableReason: reason })
+        return { ok: false, status: conflict.status, payload: conflict.payload }
+      }
+      const now = Date.now()
+      bindings[sessionKey] =
+        existing !== undefined
+          ? { ...existing, lastSeenAt: now }
+          : { accountId: wanted.id, boundAt: now, lastSeenAt: now }
+      writeSessionBindings(bindings)
+      return { ok: true, account: wanted, sessionKey }
+    }
+    const reason = bindingUnavailableReason(wanted)
+    if (reason !== "") {
+      const conflict = sessionConflict(wanted, { unavailableReason: reason })
+      return { ok: false, status: conflict.status, payload: conflict.payload }
+    }
+    return { ok: true, account: wanted, sessionKey: null }
+  }
+
+  async function handleChat(
+    res: ServerResponse,
+    body: any,
+    model: string,
+    signal?: AbortSignal,
+    headers?: Record<string, any>,
+  ): Promise<void> {
     const originalBody = asRecord(body)
     const fingerprint = requestFingerprint(CODAR_CHAT_PATH, originalBody)
     if (isRequestBlocked(fingerprint)) {
@@ -1117,21 +1365,44 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
       })
       return
     }
-    const account = pickChatAccount()
-    if (account === undefined) {
-      const restricted = store.state.accounts.some((item) => item.status?.["restricted"] === true)
-      writeJson(res, 401, {
-        error: {
-          message: restricted
-            ? "codar 没有可用账号：受限账号已停止调度，请在管理页手动解除受限或导入其他账号"
-            : "codar 渠道尚未登录账号，请在管理页 /codar 粘贴 JWT 令牌或从本机 Codar 客户端导入",
-          type: "login_required",
-        },
-      })
+    const sessionKey = sessionKeyOf(headers, originalBody)
+    // 1) 已绑定会话先判定：绑定账号不可用或指向其它账号时立即报 409 并中止，
+    //    不触发模型目录刷新、令牌续期，也绝不向任何上游账号发送消息。
+    //    显式账号头优先：若同一会话指定了第二个账号，直接 409。
+    let resolved: SessionAccountResolution | null = null
+    if (headerValue(headers, "x-codar-account") !== "") {
+      resolved = resolveExplicitAccount(sessionKey, headers)
+      if (resolved !== null && isSessionFailed(resolved)) {
+        writeJson(res, resolved.status, resolved.payload)
+        return
+      }
+    } else if (sessionKey !== null) {
+      resolved = resolveBoundSession(sessionKey)
+      if (resolved !== null && isSessionFailed(resolved)) {
+        writeJson(res, resolved.status, resolved.payload)
+        return
+      }
+    }
+    if (await modelCheck.rejectMismatch(res, model)) {
+      console.warn(`[codar] 模型名与上游目录不一致：${model}（可用 ${modelCheck.names().length} 个）`)
+      return
+    }
+    // 2) 新会话/无会话请求：按轮询或指定账号选号，新会话写入绑定表。
+    let picked = resolved !== null ? resolved : assignNewSessionAccount(sessionKey)
+    if (isSessionFailed(picked)) {
+      writeJson(res, picked.status, picked.payload)
+      return
+    }
+    const account = (picked as { ok: true; account: StoredAccount }).account
+    // 3) 前置拦截：任何账号解析结果若与会话绑定不一致，立即报错，不触发上游请求。
+    const preflight = assertSessionBinding(sessionKey, account)
+    if (preflight !== null) {
+      writeJson(res, preflight.status, preflight.payload)
       return
     }
     let creds = credsOf(account)
     try {
+      // ensureSession 在令牌临近过期时会请求 /v1/token/refresh；上面的绑定校验须先于它执行。
       creds = await ensureSession(account)
     } catch {
       /* 续期失败时仍用现有令牌尝试，由上游 401 决定是否标记失效 */
@@ -1140,6 +1411,13 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
       writeJson(res, 401, {
         error: { message: "codar 账号缺少有效令牌，请在管理页重新导入 JWT", type: "login_required" },
       })
+      return
+    }
+    // 4) 上游调用前最终校验：ensureSession 为异步操作，可能期间账号被停用/受限或绑定被清理；
+    //    校验不通过立即返回错误，保证不会把消息发给非绑定账号或任何上游服务。
+    const finalCheck = assertSessionBinding(sessionKey, account)
+    if (finalCheck !== null) {
+      writeJson(res, finalCheck.status, finalCheck.payload)
       return
     }
     const settings = settingsView()

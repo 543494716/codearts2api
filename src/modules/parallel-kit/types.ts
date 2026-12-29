@@ -29,6 +29,8 @@ export interface ParallelService {
   removeAccount(id: string): Promise<void> | void
   /** 清空「触发账号受限的请求」黑名单（仅实现该能力的渠道提供）。 */
   clearRequestBlocklist?(): Promise<any> | any
+  /** 清空会话-账号绑定表（仅实现强制会话绑定的渠道提供）。 */
+  clearSessionBindings?(): Promise<any> | any
   refreshAccount(id: string): Promise<any>
   testAccount(id: string): Promise<any>
   checkinAccount?(id: string): Promise<any>
@@ -59,7 +61,8 @@ export interface ParallelChannel {
   prefix: string
   displayName: string
   router: Router
-  handleChat(res: ServerResponse, body: any, model: string, signal?: AbortSignal): Promise<void>
+  /** `headers` 为原始请求头（可选，供渠道做会话粘滞等判定）。 */
+  handleChat(res: ServerResponse, body: any, model: string, signal?: AbortSignal, headers?: Record<string, any>): Promise<void>
   /** 模型名是否命中本渠道（默认按 `prefix/` 判断，支持别名的渠道可实现）。 */
   matchesModel?(model: string): boolean
   /** 渠道是否已自行压缩对话历史（true 时网关跳过通用 OpenAI 层压缩）。 */

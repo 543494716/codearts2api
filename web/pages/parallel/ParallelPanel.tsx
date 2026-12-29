@@ -1023,6 +1023,29 @@ export function ParallelPanel({ channel }: { channel: string }) {
                       </div>
                     </>
                   ) : null}
+                  {ui.sessionBinding === true ? (
+                    <>
+                      <p className={styles.hint}>
+                        会话-账号强制绑定：每个会话首次请求时按轮换/指定规则分配账号并写入绑定表，后续同一会话固定使用该账号；若同一会话尝试使用其它账号（含绑定账号不可用），立即返回 409
+                        且不会向上游发送任何消息。新会话仍按轮换顺序分配到下一个账号。
+                      </p>
+                      <div className={styles.toolbar} style={{ marginBottom: 0 }}>
+                        <button
+                          type="button"
+                          className="c2a-btn c2a-btn--ghost"
+                          disabled={busy === "clear-session-bindings"}
+                          onClick={() =>
+                            void run("clear-session-bindings", async () => {
+                              const result = await api.clearSessionBindings()
+                              return `已清空 ${result.cleared ?? 0} 条会话绑定`
+                            })
+                          }
+                        >
+                          {busy === "clear-session-bindings" ? "清空中…" : "清空会话绑定"}
+                        </button>
+                      </div>
+                    </>
+                  ) : null}
                   {ui.settings.includes("autoRelogin") ? (
                     <label className={styles.switchRow}>
                       <input

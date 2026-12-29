@@ -52,6 +52,8 @@ export interface ParallelChannelUi {
   modelHint: string
   /** 设置页提示文案 */
   settingsHint?: string
+  /** 设置页是否展示「会话-账号强制绑定」说明与清空绑定按钮（目前仅 Codar）。 */
+  sessionBinding?: boolean
   /** 设置页是否展示代理配置卡片（目前仅 KroWork 国际版）。 */
   proxy?: boolean
   /** 外接服务桥接渠道（如 TeleAgent 经 Agent2API）：账号由上游服务管理，界面隐藏账号/登录。 */
@@ -317,12 +319,13 @@ export const PARALLEL_CHANNELS: Record<string, ParallelChannelUi> = {
       "restrictedRequestBlock",
     ],
     railSub: "Codar 科搭 · 网页登录 / JWT",
+    sessionBinding: true,
     accountHint:
       "支持网页登录（服务端拉起独立浏览器窗口打开 Codar 网页端，微信扫码 / 手机号登录后自动抓取 JWT）、粘贴 JWT 令牌（校验 /api/user/self）与本机 Codar 客户端导入，凭据加密落盘；可添加多个账号并指定当前或开启轮换。上游返回 account_restricted 时账号会被标记受限并停止调度，需手动解除。JWT 到期前会自动调用 /v1/token/refresh 续期；每日签到按北京时间核对状态后再提交，已签则记为跳过。",
     modelHint:
       "模型目录来自 Codar /v1/codar/models（公开接口），统一暴露为 codar/<model>，带上下文窗口用于通用历史压缩；对话去掉前缀后转发到 /v1/chat/completions（上游原生 OpenAI 兼容），并按设置处理系统/开发者身份提示词。",
     settingsHint:
-      "保存后立即生效。未开启轮换时固定使用当前账号；指定账号（设为当前）会自动停止轮换。身份提示词替换与首行随机填充默认开启，用于兼容 Codar 运行时身份。403 账号受限请求黑名单默认关闭，开启后相同请求内容不再发给任何账号，可手动清空。每日自动签到按北京时间到点后先查 /v1/daily-sign/status，未签才提交 /v1/daily-sign，每账号每天最多一次。保活默认关闭，开启后按间隔调用 /v1/token/refresh 换新 JWT 并刷新积分。",
+      "保存后立即生效。未开启轮换时固定使用当前账号；指定账号（设为当前）会自动停止轮换。身份提示词替换与首行随机填充默认开启，用于兼容 Codar 运行时身份。403 账号受限请求黑名单默认关闭，开启后相同请求内容不再发给任何账号，可手动清空。会话-账号强制绑定：同一会话只允许使用一个账号，新会话按轮换分配，已在某账号开始的会话被切到另一账号时直接 409 拒绝且不向上游发送任何消息；可在下方清空绑定。每日自动签到按北京时间到点后先查 /v1/daily-sign/status，未签才提交 /v1/daily-sign，每账号每天最多一次。保活默认关闭，开启后按间隔调用 /v1/token/refresh 换新 JWT 并刷新积分。",
   },
   atomcode: {
     slug: "atomcode",

@@ -99,6 +99,8 @@ export interface ParallelChannelApi {
   ): Promise<{ account: ParallelAccount }>
   removeAccount(id: string): Promise<{ ok: boolean }>
   clearRequestBlocklist(): Promise<{ ok: boolean; cleared?: number }>
+  /** 清空会话-账号绑定表（强制会话绑定的渠道实现）。 */
+  clearSessionBindings(): Promise<{ ok: boolean; cleared?: number }>
   refreshAccount(id: string): Promise<any>
   testAccount(id: string): Promise<any>
   checkinAccount(id: string): Promise<any>
@@ -168,6 +170,7 @@ export function createParallelApi(slug: string): ParallelChannelApi {
       request(`/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
     removeAccount: (id) => request(`/accounts/${encodeURIComponent(id)}`, { method: "DELETE" }),
     clearRequestBlocklist: () => post("/request-blocklist/clear"),
+    clearSessionBindings: () => post("/session-bindings/clear"),
     refreshAccount: (id) => post(`/accounts/${encodeURIComponent(id)}/refresh`),
     testAccount: (id) => post(`/accounts/${encodeURIComponent(id)}/test`),
     checkinAccount: (id) => post(`/accounts/${encodeURIComponent(id)}/checkin`),

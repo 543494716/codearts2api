@@ -113,6 +113,15 @@ export function createChannelRouter(service: ParallelService, options: { dataDir
     )
   }
 
+  if (service.clearSessionBindings) {
+    router.post(
+      "/session-bindings/clear",
+      wrap(async (_req, res) => {
+        res.json(await service.clearSessionBindings!())
+      }),
+    )
+  }
+
   router.post(
     "/proxy/test",
     wrap(async (req, res) => {

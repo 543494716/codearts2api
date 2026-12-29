@@ -175,7 +175,13 @@ export function createGatewayController({
             sendAdminJson(response, 401, INVALID_KEY_BODY)
             return
           }
-          await channel.handleChat(response, parsed, parsed.model, request.aborted ? AbortSignal.abort() : undefined)
+          await channel.handleChat(
+            response,
+            parsed,
+            parsed.model,
+            request.aborted ? AbortSignal.abort() : undefined,
+            request.headers,
+          )
           return
         }
       }
