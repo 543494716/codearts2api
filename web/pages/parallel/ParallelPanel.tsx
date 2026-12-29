@@ -11,6 +11,7 @@ import {
 import { PARALLEL_CHANNELS } from "./channels"
 import { ParallelAccounts, formatBalance } from "./ParallelAccounts"
 import { ParallelCheckin } from "./ParallelCheckin"
+import { ParallelCookieModal } from "./ParallelCookieModal"
 import { ParallelLogin } from "./ParallelLogin"
 import { ParallelModels } from "./ParallelModels"
 import styles from "./ParallelPanel.module.less"
@@ -82,6 +83,7 @@ export function ParallelPanel({ channel }: { channel: string }) {
   const [notice, setNotice] = useState("")
   const [busy, setBusy] = useState("")
   const [loginOpen, setLoginOpen] = useState(false)
+  const [cookieAccount, setCookieAccount] = useState<ParallelAccount | null>(null)
   const [loading, setLoading] = useState(true)
   const [proxyTest, setProxyTest] = useState<{ ok: boolean; message: string } | null>(null)
   const [connectionTest, setConnectionTest] = useState<{ ok: boolean; message: string } | null>(null)
@@ -773,6 +775,7 @@ export function ParallelPanel({ channel }: { channel: string }) {
                 })
               }
               onLogin={() => setLoginOpen(true)}
+              onCookie={ui.cookieLogin === true ? (account) => setCookieAccount(account) : undefined}
               onRefresh={(id) =>
                 void run(`refresh:${id}`, async () => {
                   await api.refreshAccount(id)
@@ -1285,6 +1288,18 @@ export function ParallelPanel({ channel }: { channel: string }) {
         )}
       </div>
 
+      <ParallelCookieModal
+        open={cookieAccount !== null}
+        channel={ui}
+        account={cookieAccount}
+        onClose={() => setCookieAccount(null)}
+        onDone={(message) => {
+          setCookieAccount(null)
+          setNotice(message)
+          void load()
+        }}
+      />
+
       <ParallelLogin
         open={loginOpen}
         channel={ui}
@@ -1292,6 +1307,10 @@ export function ParallelPanel({ channel }: { channel: string }) {
         onDone={() => {
           setLoginOpen(false)
           setNotice("登录 / 导入成功")
+          void load()
+        }}
+        onUpdated={() => {
+          setNotice("已保存账号")
           void load()
         }}
       />

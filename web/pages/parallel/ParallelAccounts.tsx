@@ -14,6 +14,8 @@ interface Props {
   rotating?: boolean
   onSelect: (id: string) => void
   onLogin: () => void
+  /** 补充 / 更新 Cookie（浏览器网页登录自动抓取 + 手动粘贴）。 */
+  onCookie?: (account: ParallelAccount) => void
   onRefresh: (id: string) => void
   onTest: (id: string) => void
   onCheckin: (id: string) => void
@@ -336,6 +338,16 @@ export function ParallelAccounts(props: Props) {
                           onClick={() => props.onClearRestriction!(account.id)}
                         >
                           {busy === `clear-restriction:${account.id}` ? "解除中…" : "解除受限"}
+                        </button>
+                      ) : null}
+                      {channel.cookieLogin && props.onCookie ? (
+                        <button
+                          type="button"
+                          className="c2a-btn c2a-btn--ghost"
+                          title="打开浏览器登录 meoo.com，自动抓取网页 Cookie 并领取每日登录积分；也可手动粘贴 Cookie"
+                          onClick={() => props.onCookie!(account)}
+                        >
+                          {account.hasCookie ? "更新 Cookie" : "补充 Cookie"}
                         </button>
                       ) : null}
                       {props.selectedId !== account.id ? (

@@ -176,10 +176,11 @@ export function createChannelRouter(service: ParallelService, options: { dataDir
     "/accounts/:id",
     wrap(async (req, res) => {
       const body = asRecord(req.body)
-      const patch: { name?: string; enabled?: boolean; clearRestriction?: boolean } = {}
+      const patch: { name?: string; enabled?: boolean; clearRestriction?: boolean; cookie?: string } = {}
       if (typeof body["name"] === "string" && body["name"].trim() !== "") patch.name = body["name"].trim()
       if (typeof body["enabled"] === "boolean") patch.enabled = body["enabled"]
       if (body["clearRestriction"] === true) patch.clearRestriction = true
+      if (typeof body["cookie"] === "string") patch.cookie = body["cookie"]
       res.json({ account: await service.updateAccount(param(req, "id"), patch) })
     }),
   )
@@ -305,6 +306,31 @@ export function createChannelRouter(service: ParallelService, options: { dataDir
       res.json(service.loginCancel?.() ?? { ok: true })
     }),
   )
+
+  if (service.cookieLoginStart) {
+    router.post(
+      "/accounts/:id/cookie/start",
+      wrap(async (req, res) => {
+        res.json(await service.cookieLoginStart!(param(req, "id"), asRecord(req.body)))
+      }),
+    )
+    router.get(
+      "/accounts/:id/cookie/poll",
+      wrap(async (req, res) => {
+        if (!service.cookieLoginPoll) {
+          res.status(400).json({ error: `${service.displayName} 不支持 Cookie 抓取` })
+          return
+        }
+        res.json(await service.cookieLoginPoll(param(req, "id")))
+      }),
+    )
+    router.post(
+      "/accounts/:id/cookie/cancel",
+      wrap(async (req, res) => {
+        res.json((await service.cookieLoginCancel?.(param(req, "id"))) ?? { ok: true })
+      }),
+    )
+  }
 
   router.post(
     "/login/sms/send",

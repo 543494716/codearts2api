@@ -15,6 +15,8 @@ interface Props {
   channel: ParallelChannelUi
   onClose: () => void
   onDone: () => void
+  /** 网页登录（自动抓 Cookie）完成单个账号后刷新列表，但不关闭弹窗（便于连续登录多个账号）。 */
+  onUpdated?: () => void
 }
 
 const POLL_MS = 2000
@@ -39,6 +41,7 @@ function labelOf(status: string): string {
 }
 
 function autoLabel(channel: ParallelChannelUi): string {
+  if (channel.cookieLogin === true) return "网页登录 / 设备码"
   if (channel.login === "oauth") return "浏览器授权"
   if (channel.login === "device") return "设备码登录"
   if (channel.login === "browser") return "网页登录"
@@ -51,10 +54,12 @@ function autoLabel(channel: ParallelChannelUi): string {
   return "自动登录"
 }
 
-export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
+export function ParallelLogin({ open, channel, onClose, onDone, onUpdated }: Props) {
   const [api] = useState(() => createParallelApi(channel.slug))
   const [tab, setTab] = useState<"auto" | "manual">("auto")
   const [state, setState] = useState<ParallelLoginState | null>(null)
+  // 网页登录（浏览器自动抓 Cookie，可连续登录多个账号，如 Meoo）。
+  const [cookieState, setCookieState] = useState<ParallelLoginState | null>(null)
   const [startUrl, setStartUrl] = useState("")
   const [loginAccount, setLoginAccount] = useState("")
   const [loginPassword, setLoginPassword] = useState("")
@@ -83,6 +88,7 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
       autoRef.current = false
       doneRef.current = false
       setState(null)
+      setCookieState(null)
       setError("")
       setBusy("")
       setManual("")
@@ -102,13 +108,22 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
       return
     }
     // oauth / browser / paste 打开弹窗即自动发起；device 需要先填门户地址，local 需要点击按钮。
+    // 例外：device 且 devicePortal=false（如 Meoo 设备码授权）无需填门户地址，打开即自动发起。
     if (
       tab === "auto" &&
       !autoRef.current &&
-      (channel.login === "oauth" || channel.login === "browser" || channel.login === "paste")
+      (channel.cookieLogin === true ||
+        channel.login === "oauth" ||
+        channel.login === "browser" ||
+        channel.login === "paste" ||
+        (channel.login === "device" && channel.devicePortal !== true))
     ) {
       autoRef.current = true
-      void startAuto()
+      if (channel.cookieLogin === true) {
+        void startCookieLogin()
+      } else {
+        void startAuto()
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, tab])
@@ -132,15 +147,71 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
     }
   }
 
+  /** 网页登录（自动抓 Cookie）：拉起浏览器打开 meoo.com，登录后自动保存账号并领取每日积分。 */
+  const startCookieLogin = async () => {
+    setBusy("cookie")
+    setError("")
+    try {
+      const next = await api.cookieLoginStart("new")
+      setCookieState({ ...next, status: typeof next.status === "string" ? next.status : "waiting" })
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  const cancelCookieLogin = async () => {
+    setBusy("cookie-cancel")
+    try {
+      await api.cookieLoginCancel("new")
+      setCookieState({ status: "cancelled", error: "" })
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  // 轮询网页登录（自动抓 Cookie）结果；每次成功后刷新账号列表但不关闭弹窗，可连续登录多个账号。
+  useEffect(() => {
+    if (!open || channel.cookieLogin !== true) return
+    const status = cookieState?.status
+    if (status !== "waiting") return
+    const timer = setInterval(async () => {
+      try {
+        const next = await api.cookieLoginPoll("new")
+        setCookieState((prev) => ({ ...prev, ...next }))
+        if (next.status === "done") {
+          onUpdated?.()
+        } else if (next.status === "error" || next.status === "timeout" || next.status === "closed") {
+          const detail = typeof next.error === "string" && next.error !== "" ? next.error : next.hint
+          if (typeof detail === "string" && detail !== "") setError(detail)
+        }
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    }, POLL_MS)
+    return () => clearInterval(timer)
+  }, [open, channel.cookieLogin, cookieState?.status, api, onUpdated])
+
+  // 关闭弹窗时若仍在等待，取消浏览器任务。
+  useEffect(() => {
+    if (open || channel.cookieLogin !== true) return
+    void api.cookieLoginCancel("new").catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
   const startDevice = async () => {
-    if (startUrl.trim() === "") {
+    if (channel.devicePortal === true && startUrl.trim() === "") {
       setError("请先填写华为云 IAM 身份中心的 HTTPS 用户门户地址")
       return
     }
     setBusy("start")
     setError("")
     try {
-      const next = await api.loginStart({ startUrl: startUrl.trim() })
+      const body = channel.devicePortal === true ? { startUrl: startUrl.trim() } : {}
+      const next = await api.loginStart(body)
       setState({ ...next, status: typeof next.status === "string" ? next.status : "waiting" })
       if (!next.browser && typeof next.url === "string" && next.url !== "") {
         window.open(next.url, "_blank", "noopener,noreferrer")
@@ -478,12 +549,13 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
     }
     setBusy("manual")
     setError("")
-    // multi（SCNet）/ paste（PhanthyWork）/ token（Codar）接受纯文本，由后端识别凭据类型。
+    // multi（SCNet）/ paste（PhanthyWork）/ token（Codar）/ device 非门户（Meoo）接受纯文本，由后端识别凭据类型。
     if (
       channel.login === "multi" ||
       channel.login === "paste" ||
       channel.login === "inkstone" ||
-      channel.login === "token"
+      channel.login === "token" ||
+      (channel.login === "device" && channel.devicePortal !== true)
     ) {
       try {
         await api.importAccount({ raw: manual.trim(), fileName: "手动粘贴", remember })
@@ -554,7 +626,67 @@ export function ParallelLogin({ open, channel, onClose, onDone }: Props) {
           <div className={styles.form}>
             <p className={styles.hint}>{channel.loginHint}</p>
 
-            {channel.login === "device" ? (
+            {channel.cookieLogin === true ? (
+              <>
+                <div className={styles.toolbar}>
+                  <button
+                    type="button"
+                    className="c2a-btn"
+                    disabled={busy === "cookie"}
+                    onClick={() => void startCookieLogin()}
+                  >
+                    {busy === "cookie"
+                      ? "启动浏览器中…"
+                      : cookieState?.status === "waiting"
+                        ? "重新打开浏览器登录"
+                        : "网页登录（打开浏览器，自动抓取 Cookie）"}
+                  </button>
+                  {cookieState?.status === "waiting" ? (
+                    <button
+                      type="button"
+                      className="c2a-btn c2a-btn--ghost"
+                      disabled={busy === "cookie-cancel"}
+                      onClick={() => void cancelCookieLogin()}
+                    >
+                      {busy === "cookie-cancel" ? "取消中…" : "取消"}
+                    </button>
+                  ) : null}
+                </div>
+                {cookieState !== null ? (
+                  <div className={styles.loginBox}>
+                    <div>
+                      浏览器状态：
+                      <span
+                        className={
+                          cookieState.status === "done"
+                            ? styles.badgeOk
+                            : cookieState.status === "waiting"
+                              ? styles.badge
+                              : styles.badgeBad
+                        }
+                      >
+                        {labelOf(cookieState.status)}
+                      </span>
+                    </div>
+                    {typeof cookieState.browser === "string" && cookieState.browser !== "" ? (
+                      <div>
+                        已启动浏览器：<strong>{cookieState.browser}</strong>（独立 profile，不影响日常浏览器）
+                      </div>
+                    ) : null}
+                    {typeof cookieState.hint === "string" && cookieState.hint !== "" ? (
+                      <div className={styles.hint}>{cookieState.hint}</div>
+                    ) : null}
+                  </div>
+                ) : null}
+                <p className={styles.hint}>
+                  在独立浏览器窗口登录 meoo.com（可登录任意账号，登录后自动抓取完整网页 Cookie 并保存账号，
+                  同时领取每日登录积分）。登录成功后弹窗保持打开，可以继续点击「网页登录」登录其它账号，
+                  每次登录会新增账号（同一用户则更新凭据）；也可在「手动导入」粘贴 Cookie 或个人 AK。
+                </p>
+              </>
+            ) : null}
+
+            {channel.login === "device" && channel.devicePortal === true ? (
               <label className={styles.field}>
                 华为云 IAM 身份中心用户门户地址（HTTPS）
                 <input

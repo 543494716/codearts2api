@@ -7,7 +7,7 @@
 它不 fork 上游代码，而是直接把上游的插件装载起来 —— 所以**渠道、模型、协议、界面
 都跟着上游走**，本项目自己只负责鉴权、状态隔离与对外接口。在此之上另有**自带业务层**
 的平行渠道（`astudio2/`、`lingxi/`、`kuku/`、`dumate/`，以及 `KroWorkcn/`、`KroWork/`、
-`KBot/`、`QuWork2/`、`teleagent/`、`catpaw/`、`scnet/`、`phanthy/`、`inkstone/`、`codar/`、`atomcode/`），不依赖上游插件网关，见下文
+`KBot/`、`QuWork2/`、`teleagent/`、`catpaw/`、`scnet/`、`phanthy/`、`inkstone/`、`codar/`、`atomcode/`、`meoo/`），不依赖上游插件网关，见下文
 [「平行渠道」](#平行渠道astudio2-lingxi-kuku-与-dumate)一节。
 
 <img width="1277" height="919" alt="总览界面" src="https://github.com/user-attachments/assets/b3fc1739-37b5-43b1-a927-78c4b706fec7" />
@@ -280,14 +280,15 @@ channels:
 | `inkstone/` | 书生·端砚（InternInkStone） | API Key（`sk-…`，长期有效）、官方登录页（服务端拉起独立浏览器窗口，登录后自动捕获 `?code=` 换 `uaa-token`，失败可粘贴回跳地址手动完成）、或手动导入 `uaa-token` Cookie / 账号 JSON | 双通道统一：有 `uaa-token` 走客户端协议通道（`/api/orbit/v1/local-agent/*`，单价更低），否则 `auto` 自动降级到 OpenAI 兼容 API Key 通道；模型统一暴露为 `inkstone/<model>`，额外暴露 SystemOne 决策模型 `inkstone/intern-decision-4b`；额度按 5 小时 / 7 天窗口 + 月度免费包，每月免费墨点签到（官方幂等接口，按北京时间月份，每账号每月一次） |
 | `codar/` | Codar 科搭 | 网页登录（服务端拉起独立浏览器打开 `codar-web.speedai.com`，微信扫码 / 手机号登录后在页面内捕获登录响应与 `/api/web/auth/speedai` 请求头里的 JWT——新版网页端 token 不落 localStorage，同时保留旧版 localStorage 读取兜底），或粘贴 JWT 令牌（`eyJ…`，调 `/api/user/self` 校验身份），或从本机 Codar 客户端导入（`~/.codar/config.json` 的 `provider_profiles[].speedai.token`）；手动导入纯文本/JSON 可一次含多条 JWT | 上游原生 OpenAI 兼容，`/v1/chat/completions` 去掉前缀后直连 `api.claw.speedai.com` 透传（流式/非流式、`tools`/`tool_calls` 原样）；模型目录来自公开接口 `/v1/codar/models`（带 `context_window`），统一暴露为 `codar/<model>`；额度 `/v1/gettoken`（失败回退 `/v1/agent/balance`）；每日签到 `/v1/daily-sign/status` → `/v1/daily-sign`（上游今日已签记 `done` 并展示「今日已签到」）；JWT 到期前自动 `/v1/token/refresh` 续期，可选保活定时换新 |
 | `atomcode/` | AtomCode | 浏览器 OAuth（服务端拉起独立临时 profile 浏览器窗口打开 AtomGit 授权页，登录代理 `/auth/login` → 轮询 `/auth/check` → `/auth/token`，可连续登录多个不同账号），或手动导入含 `accessToken` / `refreshToken` / `uid` 的 JSON | 三服务面：OAuth broker `acs.atomgit.com`、CodingPlan `api.gitcode.com/api/v5`（套餐状态/模型目录/领取套餐）、对话网关 `llm-api.atomgit.com/v1`；对话请求带 `atomcode-signing-v1` 签名头与 `x-atomcode-session-id`（按账号持久化 UUID），版本号 UA 自动跟踪 `Cargo.toml`（12h TTL）；模型按套餐档位实时拉取并清洗成安全 key（真实 id 存 `rawId`），统一暴露为 `atomcode/<key>`，失败/未登录回退内置兜底模型；额度展示主用量窗口「已用/总量」并保留完整多窗口；「签到」即按 Max→Pro→Lite 幂等领取套餐（无需领取时记 `skipped`）；令牌过期前自动刷新，400/401/403 进入 15min 冷却；每日模型名校验已接入 |
+| `meoo/` | Meoo | 设备码授权登录（`meoo.com/cli/login?session_id=…`，服务端轮询授权状态并自动建号），或手动导入 Cookie / 个人 AK（`meoo_ak_…`）/ 凭据 JSON（支持纯文本多行批量） | 上游 `meoo.com`：Cookie 用于身份 `/api/v1/user/me`、创建个人 AK `/api/v1/user/api-keys`、签到 `/api/mc/entitlement/init`；个人 AK 用于身份 `/open/v1/cli-compat/account/identity`、积分 `/account/points` 与项目/云服务开通（`QUOTA_EXCEEDED` 时只读查找本人已开通项目复用）；项目 AK 用于对话（`https://api.meoo.host/meoo-ai/compatible-mode/v1/chat/completions`）与模型目录；凭据整体加密落盘（AAD `meoo:<id>`），按 userId 去重；模型目录为内置模型与上游 `/models` 并集、默认别名同时暴露，统一 `meoo/<model>`，5 分钟缓存失败保留旧目录；对话整形 `max_completion_tokens`→`max_tokens`、`n=1`、流式 usage 帧按需过滤；每次最多尝试 4 个账号，401/403/429/502/503 与余额不足换号冷却，错误脱敏 `meoo_ak_` / `meoo_project_` |
 
 - 每个渠道都支持在管理面板里手动粘贴 JSON 凭据导入、重复登录添加多个账号、指定当前账号、账号启停/改名/删除/刷新/测试、模型可见性开关与备份导出/导入。
 - **对话历史不做服务端自动压缩**：所有平行渠道（含旧四个渠道 `astudio2`/`lingxi`/`kuku`/`dumate`、TeleAgent 独立入口 `/v1/chat/completions` 及全部 `extraChannels`）在转发时原样透传 `messages`，不再按 `context_window` 裁剪旧轮次或折叠交接摘要。上下文窗口由 agent 客户端依据 `/v1/models` 的 `context_window` 自行管理。
 - **默认思考程度**：所有平行渠道在 `/v1/chat/completions` 转发前，若请求未指定思考程度（`reasoning_effort` 与 `reasoning.effort` 都缺省）则统一补 `reasoning_effort: "high"`；agent 只要显式指定了任意档位（含 `none`/`off` 关闭值）就原样保留、按其设置执行。支持该字段的渠道（如 `lingxi/`、`teleagent/`、`phanthy/`、`scnet/`、`astudio2/`、`atomcode/` 等）据此透传或映射到上游思考档位，不支持的渠道按自身协议忽略。TeleAgent 独立入口同样适用。
 - **每日模型名校验**：所有平行渠道在转发对话前，每天首次请求会刷新一次上游模型目录并比对请求的模型名（剥离渠道前缀后、不区分大小写）；对不上目录时直接回 `400`（`invalid_request_error` / `model_not_found`），报错里带近似模型名建议与当前可用列表，避免上游以含义不明的错误拒收或渠道悄悄回退到默认模型。目录为空（还没拉到过或账号/网络异常）时跳过判断，刷新失败按 1 分钟退避重试，不阻断对话；内置静态目录的渠道（如 `teleagent/`）不刷新但仍比对。
-- Jet Hub 设置里的「备份 / 导出」会同步写入全部平行渠道子结构（`astudio2`/`lingxi`/`kuku`/`dumate`/`kroworkcn`/`krowork`/`kbot`/`quwork2`/`teleagent`/`catpaw`/`scnet`/`phanthy`/`inkstone`/`codar`/`atomcode`），「恢复」时一并按合并/替换导入。
+- Jet Hub 设置里的「备份 / 导出」会同步写入全部平行渠道子结构（`astudio2`/`lingxi`/`kuku`/`dumate`/`kroworkcn`/`krowork`/`kbot`/`quwork2`/`teleagent`/`catpaw`/`scnet`/`phanthy`/`inkstone`/`codar`/`atomcode`/`meoo`），「恢复」时一并按合并/替换导入。
 - 带有效期的临时凭据到期后需重新登录；备份文件里的凭据为明文，请按敏感信息保管。
-- 渠道管理页左侧「平行渠道」分组里会多出下面这些行；路由页面为 `/kroworkcn`、`/krowork`、`/kbot`、`/quwork2`、`/teleagent`、`/catpaw`、`/scnet`、`/phanthy`、`/inkstone`、`/codar`、`/atomcode`。
+- 渠道管理页左侧「平行渠道」分组里会多出下面这些行；路由页面为 `/kroworkcn`、`/krowork`、`/kbot`、`/quwork2`、`/teleagent`、`/catpaw`、`/scnet`、`/phanthy`、`/inkstone`、`/codar`、`/atomcode`、`/meoo`。
 - 其中 `TeleAgent/`（路由 `/teleagent`，管理接口 `/admin/api/teleagent`）是**自包含渠道**：账号密码登录、签到、保活、对话全部内置实现，不依赖 Agent2API 或本机 TeleAgent 客户端；管理页提供完整的账号/登录/签到/保活操作。
 
 #### TeleAgent 概览（自包含）
@@ -394,6 +395,20 @@ channels:
 - **设置项**：`rotate`（轮换）、`autoCheckin`（每日自动签到）、`checkinHour`（0–23，默认 9）、`keepaliveEnabled`（保活，默认关闭）、`keepaliveRefreshSec`（保活间隔，默认 1800）、`autoClaim`（签到自动领取套餐，默认开）。指定账号会自动停止轮换。
 - **状态目录**：`<CODEARTS2API_HOME>/atomcode`；凭据以 AES-256-GCM 加密存于 `accounts[].credsEnc`，主密钥在 `<dataDir>/secret.key`（可用 `ATOMCODE_SECRET_KEY` 指定）；模型目录与校验日期写在 state.json 的 `extra.models` / `extra.modelsAt` / `extra.lastModelCheckDay`。备份子结构 `atomcode`，导出的 `format` 为 `atomcode/accounts`。
 - **管理接口**（`/admin/api/atomcode`）：`GET /endpoint`、`GET /system`、`GET/PUT /settings`、`GET /accounts`、`POST /accounts/import`、`POST /login/start`、`GET /login/poll`、`POST /login/cancel`、`POST /accounts/:id/checkin`、`POST /checkin`、`GET /models`、`POST /models/refresh`、`POST /models/visibility`、`GET /export`、`POST /import`，以及通用账号操作（改名/启停/删除/刷新/测试/指定当前账号）。
+
+#### Meoo 概览（自包含）
+
+- **协议来源**：参考 `meoo2api` 在 `src/modules/meoo/` 内置实现，不依赖上游插件网关。
+- **上游服务**：`https://meoo.com`（设备码、身份、个人 AK、积分、项目与云服务、签到）；对话与模型目录默认 `https://api.meoo.host/meoo-ai/compatible-mode/v1`；均可用 `MEOO_API_BASE` / `MEOO_AI_BASE` 环境变量或 `createMeoo({ apiBase, aiBase })` 覆盖。
+- **登录 / 凭据**（管理页 `/meoo` 的登录弹窗）：设备码授权（`POST /api/v1/cli/auth/session` 取 `sessionId`，打开 `https://meoo.com/cli/login?session_id=<sid>`，服务端约 1s 轮询 `GET /api/v1/cli/auth/session/<sid>`，`approved` 后一次性消费个人 AK 建号并缓存终态，`expired`/`denied` 明确提示）；也支持手动导入 Cookie（`/api/v1/user/me` 识别）、个人 AK（`meoo_ak_…`，`/open/v1/cli-compat/account/identity` 识别）或凭据 JSON，纯文本可多行批量。
+- **开通流程**：Cookie 可创建个人 AK（`POST /api/v1/user/api-keys`，13 个 scopes）；个人 AK 创建项目 `POST /open/v1/cli-compat/projects`（`type:"create-desktop"`，先落盘 `projectId`）→ 开通云服务 `POST .../projects/<id>/cloud`（200/201/409 成功；`QUOTA_EXCEEDED` 时只读查找本人云服务已启用且 `ak_status=="active"` 的可复用项目，最多检查 10 个）→ 读 `/cloud/environment` 的 `meooProjectApiKey`（失败最多重试 5 次、间隔 2 秒）。个人 AK 与 Cookie 生命周期独立：仅 401/403 标记凭据失效，超时/429/5xx/坏 JSON 不误判；项目 AK 失效时清空并在下次分配时用个人 AK 重新换取。
+- **账号池**：凭据整体 AES-256-GCM 加密存于 `accounts[].credsEnc`（AAD `meoo:<账号 id>`），主密钥在 `<dataDir>/secret.key`（可用 `MEOO_SECRET_KEY` 指定）；按 userId 去重，重复登录只更新凭据；支持启用/停用/改名/删除/刷新积分/连通性测试/指定当前或轮换；冷却：余额不足 30 分钟、软冷却 60s（429/5xx）、硬冷却 900s（401/403）。
+- **签到**：`GET /api/mc/entitlement/init`（Cookie + 网页 Referer/UA），`dailyLoginSkipReason=ALREADY_GRANTED_TODAY` 记为 `done` + 日志 `skipped`，成功累计积分与次数；按北京时间每账号每天最多累计一次；401/403 标记 Cookie 失效；仅 Cookie 账号支持签到；事件写入总览「平行渠道签到记录」。
+- **模型目录**：内置模型（qwen3.8-flash/max、qwen3.7-max/plus、deepseek-v4.1-flash-1017、deepseek-v4-pro-0813、deepseek-v4-flash-0731、glm-5.2-fast-preview、glm-5.2）与上游 `GET /models`（项目 AK）并集，默认别名（deepseek/qwen/glm 常见写法，可设置覆盖）同时作为可请求入口暴露，统一 `meoo/<model>`；5 分钟缓存，失败保留上次成功目录并退避 30 秒；支持刷新、逐个隐藏与每日模型名校验（按别名解析后的目标名比对，目录为空不误判）。
+- **对话**：`POST {aiBase}/chat/completions`，Bearer 项目 AK；请求整形（别名替换、`max_completion_tokens`→`max_tokens` 且无 `max_tokens` 时迁移、可补 `defaultMaxTokens`、非流式删 `stream_options`、`n=1`、流式强制 `stream_options.include_usage=true` 并按客户端是否请求过滤 usage 帧）；每次最多尝试 4 个不同可用账号，仅写出响应前对 401/403/429/502/503 与余额不足换号，写出后不换号（流内 error）；全部失败返回 503 `no_available_key`；错误脱敏 `meoo_ak_` / `meoo_project_` 与 Cookie 片段。
+- **设置项**：`rotate`、`autoCheckin`、`checkinHour`（0–23）、`keepaliveEnabled`、`keepaliveRefreshSec`（60–86400）、`selectedAccountId`、`requestTimeoutSeconds`（5–900，默认 180）、`defaultMaxTokens`、`cooldownSec`（默认 60）、`hardCooldownSec`（默认 900）、`aliases`。
+- **状态目录**：`<CODEARTS2API_HOME>/meoo`；备份子结构 `meoo`，导出 `format` 为 `meoo/accounts`。
+- **管理接口**（`/admin/api/meoo`）：`GET /endpoint`、`GET /system`、`GET/PUT /settings`、`GET /accounts`、`POST /accounts/import`、`POST /login/start`、`GET /login/poll`、`POST /login/cancel`、`POST /accounts/:id/checkin`、`POST /checkin`、`GET /models`、`POST /models/refresh`、`POST /models/visibility`、`GET /export`、`POST /import`，以及通用账号操作（改名/启停/删除/刷新/测试/指定当前账号）。
 
 #### astudio2 概览
 

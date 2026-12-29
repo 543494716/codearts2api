@@ -244,6 +244,38 @@
   color: var(--c2a-err);
 }
 
+.modelName {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.lockWrap {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--c2a-warn);
+}
+
+.lockIcon {
+  display: block;
+}
+
+/* 不可下发（已隐藏）：整行淡化，保留最后的开关列可操作。 */
+.rowLocked {
+  > td {
+    opacity: 0.62;
+  }
+
+  > td:last-child {
+    opacity: 1;
+  }
+
+  .mono {
+    color: var(--c2a-text-3);
+  }
+}
+
 .copyRow {
   display: flex;
   align-items: center;

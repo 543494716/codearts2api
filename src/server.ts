@@ -36,6 +36,7 @@ import { createPhanthywork } from "./modules/phanthywork/index.ts"
 import { createInkstone } from "./modules/inkstone/index.ts"
 import { createCodar } from "./modules/codar/index.ts"
 import { createAtomCode } from "./modules/atomcode/index.ts"
+import { createMeoo } from "./modules/meoo/index.ts"
 import { beijingDayKey, configureCheckinLogFile, readParallelCheckins } from "./modules/parallel-kit/checkin-log.ts"
 import { createPluginMarket } from "./modules/plugin-market/index.ts"
 import { providerIds, readGatewayState } from "./modules/gateway/gateway.service.ts"
@@ -243,7 +244,8 @@ export async function createHttpServer(host, options: any = {}) {
   const inkstone = await createInkstone({ dataDir: join(host.home, "inkstone") })
   const codar = await createCodar({ dataDir: join(host.home, "codar") })
   const atomcode = await createAtomCode({ dataDir: join(host.home, "atomcode") })
-  const extraChannels = [kroworkCn, kroworkGlobal, kbot, quwork2, teleagent, catpaw, scnet, phanthywork, inkstone, codar, atomcode]
+  const meoo = await createMeoo({ dataDir: join(host.home, "meoo") })
+  const extraChannels = [kroworkCn, kroworkGlobal, kbot, quwork2, teleagent, catpaw, scnet, phanthywork, inkstone, codar, atomcode, meoo]
   // Jet Hub「备份 / 导出」统一挂载的全部平行渠道：导出写入同名子结构，导入按同名读取。
   const parallelBackupChannels: Record<
     string,
@@ -311,6 +313,10 @@ export async function createHttpServer(host, options: any = {}) {
     atomcode: {
       export: () => atomcode.exportBundle(),
       import: (raw, mode) => atomcode.importBundle(raw, mode),
+    },
+    meoo: {
+      export: () => meoo.exportBundle(),
+      import: (raw, mode) => meoo.importBundle(raw, mode),
     },
   }
   // 插件市场：插件装到 <home>/plugins，与账号池同盘；rootDir 用于定位 vendor/pnpm
@@ -432,6 +438,7 @@ export async function createHttpServer(host, options: any = {}) {
       "/admin/api/inkstone",
       "/admin/api/codar",
       "/admin/api/atomcode",
+      "/admin/api/meoo",
       "/admin/api/parallel-checkin",
       "/admin/plugins/api",
       "/admin/plugins/client",
@@ -463,6 +470,7 @@ export async function createHttpServer(host, options: any = {}) {
   adminApi.use("/api/inkstone", adminGuard, inkstone.router)
   adminApi.use("/api/codar", adminGuard, codar.router)
   adminApi.use("/api/atomcode", adminGuard, atomcode.router)
+  adminApi.use("/api/meoo", adminGuard, meoo.router)
   // 总览「平行渠道签到记录」：手动 / 自动签到统一事件流（全部平行渠道共用一个 JSONL）。
   adminApi.get("/api/parallel-checkin", adminGuard, (req, res) => {
     const rawLimit = Number(req.query?.limit)

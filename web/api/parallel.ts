@@ -18,6 +18,10 @@ export interface ParallelModel {
   slug: string
   name: string
   available: boolean
+  /** 刷新目录时的最小对话探针是否失败（失败原因见 probeError）。 */
+  probeFailed?: boolean
+  probeError?: string
+  probeAt?: number
   [key: string]: unknown
 }
 
@@ -91,7 +95,7 @@ export interface ParallelChannelApi {
   importLocal(body?: Record<string, any>): Promise<{ accounts: ParallelAccount[] }>
   updateAccount(
     id: string,
-    patch: { name?: string; enabled?: boolean; clearRestriction?: boolean },
+    patch: { name?: string; enabled?: boolean; clearRestriction?: boolean; cookie?: string },
   ): Promise<{ account: ParallelAccount }>
   removeAccount(id: string): Promise<{ ok: boolean }>
   clearRequestBlocklist(): Promise<{ ok: boolean; cleared?: number }>
@@ -106,6 +110,10 @@ export interface ParallelChannelApi {
   loginPoll(): Promise<ParallelLoginState>
   loginChoice(body: Record<string, any>): Promise<ParallelLoginState>
   loginCancel(): Promise<{ ok: boolean }>
+  /** 浏览器网页登录并自动抓取 Cookie（如 Meoo 补充/更新 Cookie）。 */
+  cookieLoginStart(id: string): Promise<ParallelLoginState>
+  cookieLoginPoll(id: string): Promise<ParallelLoginState>
+  cookieLoginCancel(id: string): Promise<{ ok: boolean }>
   /** 发送短信验证码（多方式登录渠道）；返回 `smsId` 供 verify 复用会话快照。 */
   loginSmsSend(body: {
     phone: string
@@ -171,6 +179,9 @@ export function createParallelApi(slug: string): ParallelChannelApi {
     loginPoll: () => request("/login/poll"),
     loginChoice: (body) => post("/login/choice", body),
     loginCancel: () => post("/login/cancel"),
+    cookieLoginStart: (id) => post(`/accounts/${encodeURIComponent(id)}/cookie/start`),
+    cookieLoginPoll: (id) => request(`/accounts/${encodeURIComponent(id)}/cookie/poll`),
+    cookieLoginCancel: (id) => post(`/accounts/${encodeURIComponent(id)}/cookie/cancel`),
     loginSmsSend: (body) => post("/login/sms/send", body),
     loginSmsVerify: (body) => post("/login/sms/verify", body),
     importBundle: (bundle, mode) => post("/import", { bundle, mode }),

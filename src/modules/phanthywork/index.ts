@@ -290,8 +290,9 @@ export async function createPhanthywork(options: { dataDir: string }): Promise<P
     if (account === undefined) throw fail("账号不存在", 404)
     return dedupe(id, async () => {
       await refreshCatalog(account).catch(() => undefined)
-      // 签到会补齐设备注册/推理票，成功后 performCheckin 内部会刷新额度。
-      await performCheckin(account, "auto").catch(() => undefined)
+      // 「刷新账号 / 刷新额度」只刷新目录与额度，不再顺带签到：
+      // 旧实现每次刷新都会真实提交一次每日签到，上游幂等重放返回 2xx 后被记成
+      // 「签到成功」，于是同一天签到日志被反复刷屏。签到只由自动任务与签到按钮触发。
       await refreshQuota(account).catch(() => undefined)
       return viewOf(id) ?? {}
     })
@@ -318,14 +319,47 @@ export async function createPhanthywork(options: { dataDir: string }): Promise<P
     })
   }
 
-  async function performCheckin(account: StoredAccount, mode: "manual" | "auto"): Promise<Record<string, any>> {
+  /**
+   * 当天已到账的签到记录。`status.checkin` 落盘在 state.json，
+   * 所以进程重启后依然知道「今天已经签过」，不会再去上游重复提交。
+   */
+  function cachedCheckinRecord(account: StoredAccount, day: string): Record<string, any> | null {
+    const record = account.status?.["checkin"]
+    if (record === null || typeof record !== "object" || Array.isArray(record)) return null
+    const row = record as Record<string, any>
+    if (String(row["day"] ?? "") !== day) return null
+    const state = String(row["state"] ?? "")
+    // 只有「已到账 / 今日已签」才阻止再次提交；失败记录允许重试。
+    if (state !== "done" && state !== "skipped") return null
+    return row
+  }
+
+  async function performCheckin(
+    account: StoredAccount,
+    mode: "manual" | "auto",
+    options: { force?: boolean } = {},
+  ): Promise<Record<string, any>> {
     const day = beijingDay()
+    const cached = cachedCheckinRecord(account, day)
+    if (cached !== null && options.force !== true) {
+      const points = typeof cached["points"] === "number" && Number.isFinite(cached["points"]) ? cached["points"] : null
+      const record = { ...cached, state: "skipped", message: "今天已经签到过了", skipped: true }
+      logCheckin(account, mode, "skipped", record.message, points)
+      return record
+    }
     const creds = credsOf(account)
     try {
       const outcome = await claimCheckin(creds)
       saveCreds(account, creds)
       const state = outcome.outcome === "claimed" ? "done" : outcome.outcome === "done" ? "skipped" : "error"
-      const record = { day, state, message: outcome.message, at: Date.now(), detail: outcome }
+      const record = {
+        day,
+        state,
+        message: outcome.message,
+        at: Date.now(),
+        points: outcome.credit,
+        detail: outcome,
+      }
       account.status = { ...account.status, checkin: record, ...(state === "done" ? { error: "" } : {}) }
       account.updatedAt = Date.now()
       store.touch()
@@ -357,6 +391,8 @@ export async function createPhanthywork(options: { dataDir: string }): Promise<P
       const creds = credsOf(account)
       if (creds.refreshToken === "" && creds.accessToken === "") continue
       if (automatic) {
+        // 今天已经签过：自动任务静默跳过，不再写「已跳过」日志（否则每分钟一条）。
+        if (cachedCheckinRecord(account, day) !== null) continue
         if (autoAttempted.get(account.id) === day) continue
         autoAttempted.set(account.id, day)
       }

@@ -22,7 +22,10 @@ export interface ParallelService {
   selectAccount?(id: string): Promise<{ selectedId: string }> | { selectedId: string }
   importAccount(body: any): Promise<any> | any
   importLocal?(body: any): Promise<any> | any
-  updateAccount(id: string, patch: { name?: string; enabled?: boolean; clearRestriction?: boolean }): Promise<any> | any
+  updateAccount(
+    id: string,
+    patch: { name?: string; enabled?: boolean; clearRestriction?: boolean; cookie?: string },
+  ): Promise<any> | any
   removeAccount(id: string): Promise<void> | void
   /** 清空「触发账号受限的请求」黑名单（仅实现该能力的渠道提供）。 */
   clearRequestBlocklist?(): Promise<any> | any
@@ -37,6 +40,10 @@ export interface ParallelService {
   loginPoll?(): Promise<any> | any
   loginChoice?(body: any): Promise<any> | any
   loginCancel?(): any
+  /** 为指定账号（或 `id="new"` 新建）拉起浏览器网页登录并自动抓取 Cookie（如 Meoo 补充/更新 Cookie）。 */
+  cookieLoginStart?(id: string, body?: any): Promise<any> | any
+  cookieLoginPoll?(id: string): Promise<any> | any
+  cookieLoginCancel?(id: string): Promise<any> | any
   /** 发送短信验证码（多方式登录渠道实现；返回 pendingId 供 verify 复用会话快照）。 */
   loginSmsSend?(body: any): Promise<any> | any
   /** 校验短信验证码并完成登录。 */

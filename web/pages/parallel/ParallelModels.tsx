@@ -27,6 +27,18 @@ function capabilityBadges(model: ParallelModel): string[] {
   return badges
 }
 
+/** 不可下发模型（已隐藏）的锁定图标。 */
+function LockIcon() {
+  return (
+    <svg className={styles.lockIcon} viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+      <path
+        fill="currentColor"
+        d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2h.75c.69 0 1.25.56 1.25 1.25v4.5c0 .69-.56 1.25-1.25 1.25h-6.5C4.06 14 3.5 13.44 3.5 12.75v-4.5C3.5 7.56 4.06 7 4.75 7h.75Zm1.25 0h2.5V5a1.25 1.25 0 0 0-2.5 0v2Z"
+      />
+    </svg>
+  )
+}
+
 export function ParallelModels({ channel, models, endpoint, busy, onRefresh, onToggle, onCopy }: Props) {
   const available = models.filter((model) => model.available).length
   const hidden = models.length - available
@@ -132,34 +144,53 @@ export function ParallelModels({ channel, models, endpoint, busy, onRefresh, onT
               </tr>
             </thead>
             <tbody>
-              {models.map((model) => (
-                <tr key={model.id}>
-                  <td>
-                    <span className={styles.mono}>{model.id}</span>
-                    <div className={styles.hint}>{model.name}</div>
-                  </td>
-                  <td className={styles.mono}>{fmtTokens(model.contextWindow)}</td>
-                  <td className={styles.mono}>{fmtTokens(model.maxTokens)}</td>
-                  <td>
-                    {capabilityBadges(model).map((badge) => (
-                      <span key={badge} className={styles.badge}>
-                        {badge}
+              {models.map((model) => {
+                const locked = !model.available
+                const probeFailed = model.probeFailed === true
+                const probeError = typeof model.probeError === "string" ? model.probeError : ""
+                const lockTitle = probeFailed
+                  ? `探针失败（对话不可用）${probeError !== "" ? `：${probeError}` : ""}`
+                  : "不可下发（已隐藏，不在 /v1/models 中）"
+                const lockLabel = probeFailed ? `探针失败：${probeError || "对话不可用"}` : "不可下发"
+                return (
+                  <tr key={model.id} className={locked ? styles.rowLocked : undefined}>
+                    <td>
+                      <span className={styles.modelName}>
+                        {locked ? (
+                          <span className={styles.lockWrap} title={lockTitle} aria-label={lockLabel}>
+                            <LockIcon />
+                          </span>
+                        ) : null}
+                        <span className={styles.mono}>{model.id}</span>
                       </span>
-                    ))}
-                  </td>
-                  <td>
-                    <label className={styles.switchRow}>
-                      <input
-                        type="checkbox"
-                        checked={model.available}
-                        disabled={busy === `model:${model.slug}`}
-                        onChange={(event) => onToggle(model.slug, !event.target.checked)}
-                      />
-                      {model.available ? "下发" : "已隐藏"}
-                    </label>
-                  </td>
-                </tr>
-              ))}
+                      <div className={styles.hint}>
+                        {model.name}
+                        {probeFailed && probeError !== "" ? ` · ${probeError}` : ""}
+                      </div>
+                    </td>
+                    <td className={styles.mono}>{fmtTokens(model.contextWindow)}</td>
+                    <td className={styles.mono}>{fmtTokens(model.maxTokens)}</td>
+                    <td>
+                      {capabilityBadges(model).map((badge) => (
+                        <span key={badge} className={styles.badge}>
+                          {badge}
+                        </span>
+                      ))}
+                    </td>
+                    <td>
+                      <label className={styles.switchRow}>
+                        <input
+                          type="checkbox"
+                          checked={model.available}
+                          disabled={busy === `model:${model.slug}`}
+                          onChange={(event) => onToggle(model.slug, !event.target.checked)}
+                        />
+                        {model.available ? "下发" : probeFailed ? "探针失败（不可下发）" : "已隐藏（不可下发）"}
+                      </label>
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         )}

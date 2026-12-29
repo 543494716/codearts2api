@@ -361,32 +361,68 @@ export async function fetchQuota(creds: PhanthyCreds): Promise<PhanthyQuota> {
 
 /* ---------------------------------------------------------------- 每日签到 */
 
+function dayKeyOf(ms: number, offsetMinutes = 480): string {
+  return new Date(ms + offsetMinutes * 60_000).toISOString().slice(0, 10)
+}
+
 function dayKey(offsetMinutes = 480): string {
-  return new Date(Date.now() + offsetMinutes * 60_000).toISOString().slice(0, 10)
+  return dayKeyOf(Date.now(), offsetMinutes)
+}
+
+/** 日期统一成 `YYYY-MM-DD`：上游可能给 `2026/12/29`、`2026.12.29` 或带时分秒的时间串。 */
+function normalizeDay(value: string): string {
+  const text = value.trim().replace(/[/.]/g, "-")
+  return text.length > 10 ? text.slice(0, 10) : text
 }
 
 function serverDay(rewards: any): string {
-  return (
+  const raw =
     pickStr(rewards?.daily, ["server_date", "serverDate", "date"]) ||
-    pickStr(rewards, ["server_date", "serverDate", "today"]) ||
-    dayKey(480)
-  )
+    pickStr(rewards, ["server_date", "serverDate", "today"])
+  return normalizeDay(raw) !== "" ? normalizeDay(raw) : dayKey(480)
 }
 
-function bills(rewards: any): any[] {
-  for (const key of ["bills", "rewards", "items", "list"]) {
-    if (Array.isArray(rewards?.[key])) return rewards[key]
+const BILL_KEYS = ["bills", "rewards", "items", "list", "records", "entries", "history"]
+const BILL_CONTAINERS = ["data", "result", "page", "payload", "pagination"]
+
+function billList(node: any, depth = 0): any[] | null {
+  if (node === null || typeof node !== "object" || Array.isArray(node) || depth > 2) return null
+  for (const key of BILL_KEYS) {
+    if (Array.isArray(node[key])) return node[key]
   }
-  return []
+  for (const key of BILL_CONTAINERS) {
+    const nested = billList(node[key], depth + 1)
+    if (nested !== null) return nested
+  }
+  return null
+}
+
+/**
+ * 账单明细可能直接在顶层（`bills` / `rewards` / `items` / `list`），也可能被包一层
+ * （`data.items` / `result.records` 之类）。旧实现只看顶层，一旦上游改成嵌套结构，
+ * 「今日是否已到账」就永远判为未签，于是每分钟重复提交签到并被上游幂等重放成「签到成功」。
+ */
+function bills(rewards: any): any[] {
+  const list = billList(rewards) ?? []
+  return list.filter((item) => item !== null && typeof item === "object")
 }
 
 function billEvent(bill: any): string {
-  return pickStr(bill, ["event_name", "eventName", "event", "type", "reason", "source"]).toLowerCase()
+  return pickStr(bill, ["event_name", "eventName", "event", "type", "reason", "source"])
+    .toLowerCase()
+    .replaceAll("-", "_")
+    .replaceAll(" ", "_")
 }
 
 function billDay(bill: any): string {
-  const time = pickStr(bill, ["created_at", "createdAt", "time", "granted_at", "date"])
-  return time !== "" ? time.slice(0, 10) : ""
+  const time = pickStr(bill, ["created_at", "createdAt", "time", "granted_at", "grantedAt", "date"])
+  if (time === "") return ""
+  // 个别账单时间给的是毫秒/秒时间戳字符串。
+  if (/^\d{9,}$/.test(time)) {
+    const raw = Number(time)
+    return dayKeyOf(time.length >= 13 ? raw : raw * 1000)
+  }
+  return normalizeDay(time)
 }
 
 function billPoints(bill: any): number {
@@ -394,12 +430,36 @@ function billPoints(bill: any): number {
 }
 
 function billId(bill: any): string {
-  return pickStr(bill, ["id", "bill_id", "billId"])
+  return pickStr(bill, ["id", "bill_id", "billId", "bill_no", "billNo"])
 }
 
+function isDailyLoginBill(bill: any): boolean {
+  const event = billEvent(bill)
+  return event.includes("daily_login") || event.includes("dailylogin")
+}
+
+const GRANTED_STATUSES = new Set([
+  "granted_today",
+  "granted",
+  "already_granted",
+  "already_granted_today",
+  "claimed",
+  "claimed_today",
+  "done",
+  "completed",
+  "received",
+])
+
 function granted(rewards: any, day: string): boolean {
-  if (pickStr(rewards?.daily, ["status"]).toLowerCase() === "granted_today") return true
-  return bills(rewards).some((bill) => billEvent(bill).includes("daily_login") && billDay(bill) === day)
+  const status = pickStr(rewards?.daily, ["status", "state", "claim_status", "claimStatus"])
+    .toLowerCase()
+    .replaceAll("-", "_")
+    .replaceAll(" ", "_")
+  if (GRANTED_STATUSES.has(status)) return true
+  for (const flag of ["granted", "claimed", "received", "done"]) {
+    if (rewards?.daily?.[flag] === true) return true
+  }
+  return bills(rewards).some((bill) => isDailyLoginBill(bill) && billDay(bill) === day)
 }
 
 function diffPoints(before: any, after: any, day: string): number {
@@ -411,9 +471,16 @@ function diffPoints(before: any, after: any, day: string): number {
   )
   return bills(after)
     .filter((bill) => billDay(bill) === day)
-    .filter((bill) => billEvent(bill).includes("daily_login"))
+    .filter(isDailyLoginBill)
     .filter((bill) => !known.has(billId(bill)))
     .reduce((sum, bill) => sum + billPoints(bill), 0)
+}
+
+/** 领取接口明确回「今天已领过」的错误码时，视为今日已到账而不是成功。 */
+function alreadyClaimedError(body: any): boolean {
+  const code = pickStr(body, ["code", "error_code", "errorCode"]) || pickStr(body?.error, ["code", "type"])
+  const text = `${code} ${pickStr(body, ["message", "msg"])} ${pickStr(body?.error, ["message"])}`.toLowerCase()
+  return text.includes("already") || text.includes("duplicate") || text.includes("已领")
 }
 
 export interface CheckinOutcome {
@@ -490,6 +557,9 @@ export async function claimCheckin(creds: PhanthyCreds): Promise<CheckinOutcome>
   const idempotency = `daily:${installation}:${day}`
   const response = await signedFetch(creds, token, "POST", DAILY_LOGIN_CLAIM_PATH, {}, idempotency, 20_000)
   if (response.status >= 200 && response.status < 300) {
+    // 上游对重复提交可能直接回 200 的幂等重放（而不是 409），响应体里会标明「已领过」。
+    // 这种情况不能记成「签到成功」，否则签到日志会被同一天的重复提交刷屏。
+    if (alreadyClaimedError(response.body)) return checkinResult("done", 0, before, day, "今天已经签到过了")
     const afterRes = await signedFetch(
       creds,
       token,

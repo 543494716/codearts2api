@@ -21,6 +21,10 @@ export interface ParallelChannelUi {
   balance: "balance" | "credits" | "usage" | "none"
   balanceLabel: string
   idLabel: string
+  /** device 登录是否需要用户填写门户地址（华为云 IAM 为 true；Meoo 直接发起设备码授权）。 */
+  devicePortal?: boolean
+  /** 账号操作栏是否提供「补充 Cookie / 更新 Cookie」（浏览器网页登录自动抓取 + 手动粘贴）。 */
+  cookieLogin?: boolean
   /** 需要在界面展示的设置项 */
   settings?: (
     | "rotate"
@@ -345,6 +349,32 @@ export const PARALLEL_CHANNELS: Record<string, ParallelChannelUi> = {
     settingsHint:
       "保存后立即生效。未开启轮换时固定使用当前账号；指定账号（设为当前）会自动停止轮换。每日自动签到按北京时间到点后检查套餐，仅在套餐缺失、剩余 0 天或过期超 1 天宽限期时按 Max→Pro→Lite 顺序领取一次。保活默认关闭，开启后按间隔刷新令牌与额度，避免长期不对话导致令牌失效。",
   },
+  meoo: {
+    slug: "meoo",
+    prefix: "meoo",
+    title: "Meoo",
+    short: "ME",
+    description:
+      "Meoo 平行渠道：设备码授权登录或手动导入 Cookie / 个人 AK（meoo_ak_），自动开通项目与云服务并换取项目 AK；支持积分查询、每日登录积分签到、模型目录刷新（内置 + 上游并集）与多账号轮换，统一以 meoo/ 前缀暴露。",
+    login: "device",
+    cookieLogin: true,
+    loginHint:
+      "网页登录（自动抓取 Cookie）：在浏览器窗口打开 meoo.com 完成登录，服务端自动抓取网页登录态 Cookie 并立即领取每日登录积分（如 500 积分）。也可用「发起设备码登录」完成设备授权，或在「手动导入」里粘贴 Cookie 或个人 AK（meoo_ak_ 开头）。",
+    manualHint: '{"cookie":"…"} 或 {"personalAK":"meoo_ak_…"}，也可直接粘贴纯文本 Cookie / 个人 AK（每行一个）',
+    checkin: true,
+    checkinState: "checkin",
+    balance: "balance",
+    balanceLabel: "积分",
+    idLabel: "Meoo 用户 ID",
+    settings: ["rotate", "autoCheckin", "checkinHour", "keepaliveEnabled", "keepaliveRefreshSec", "requestTimeoutSeconds"],
+    railSub: "Meoo · 网页登录自动抓 Cookie / 设备码登录",
+    accountHint:
+      "支持浏览器网页登录自动抓取 Cookie（登录即到账每日积分，如 500 积分）、设备码授权登录与手动导入 Cookie / 个人 AK；账号操作栏可「补充 Cookie / 更新 Cookie」，仅更新登录态不新建账号。每日登录积分（签到）只认网页 Cookie，设备码登录的账号需补充 Cookie 后才能签到。",
+    modelHint:
+      "模型目录为内置模型与上游 /models（项目 AK）的并集，默认别名（deepseek/qwen/glm 等写法）同时作为可请求入口暴露，统一以 meoo/<model> 前缀输出；5 分钟缓存，刷新失败保留上次成功目录。",
+    settingsHint:
+      "保存后立即生效。未开启轮换时固定使用当前账号；指定账号（设为当前）会自动停止轮换。每日自动签到按北京时间到点后调用每日登录奖励接口，已到账记为跳过，每账号每天最多累计一次。保活默认关闭，开启后按间隔刷新身份与积分。请求超时按秒计，默认 180 秒。",
+  },
 }
 
 export const PARALLEL_CHANNEL_ORDER = [
@@ -359,4 +389,5 @@ export const PARALLEL_CHANNEL_ORDER = [
   "inkstone",
   "codar",
   "atomcode",
+  "meoo",
 ] as const
