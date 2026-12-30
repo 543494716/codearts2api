@@ -131,7 +131,10 @@ test("astudio2 responses：流式翻译（推理/正文/工具调用/completed u
   })
   const collect = (eventType: string, data: unknown) => translator.push(eventType, JSON.stringify(data))
 
-  const reasoning = collect("response.reasoning_summary_text.delta", { type: "response.reasoning_summary_text.delta", delta: "think " })
+  const reasoning = collect("response.reasoning_summary_text.delta", {
+    type: "response.reasoning_summary_text.delta",
+    delta: "think ",
+  })
   assert.equal(reasoning.payloads.length, 1)
   assert.equal((reasoning.payloads[0] as Record<string, unknown>)["model"], "astudio2/xopglm52")
 
@@ -201,7 +204,10 @@ test("astudio2 responses：failed 与提前结束兜底", () => {
     model: "m",
     includeUsage: false,
   })
-  const out = failed.push("response.failed", JSON.stringify({ type: "response.failed", response: { error: { message: "boom" } } }))
+  const out = failed.push(
+    "response.failed",
+    JSON.stringify({ type: "response.failed", response: { error: { message: "boom" } } }),
+  )
   assert.equal(out.done, true)
   assert.deepEqual(out.payloads[0], { error: { message: "boom" } })
   assert.equal(out.payloads[1], "[DONE]")

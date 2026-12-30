@@ -152,7 +152,12 @@ test("PROXY_GATEWAY 开启时 /v1/* 经本服务透明转发", async (t) => {
     "scnet/",
     "phanthy/",
     "inkstone/",
-    ]
+    "codar/",
+    "atomcode/",
+    "meoo/",
+    "capy/",
+    "freecode/",
+  ]
   const isLocalModel = (id) => LOCAL_PREFIXES.some((prefix) => id.startsWith(prefix))
   const upstreamPart = (ids) => ids.filter((id) => !isLocalModel(id)).sort()
   const directOrigin = `http://${status.value.address.host}:${status.value.address.port}`

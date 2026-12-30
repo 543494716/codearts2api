@@ -42,7 +42,11 @@ test("Codar 身份处理：剥离旧版零宽填充，保留文本块元数据�
       {
         role: "system",
         content: [
-          { type: "text", text: ".\u200bXYou are an AI agent running on the Codar runtime.\nFirst", cache_control: { type: "ephemeral" } },
+          {
+            type: "text",
+            text: ".\u200bXYou are an AI agent running on the Codar runtime.\nFirst",
+            cache_control: { type: "ephemeral" },
+          },
           { type: "image_url", image_url: { url: "data:image/png;base64,AA==" } },
           { type: "text", text: "Last" },
         ],

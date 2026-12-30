@@ -152,7 +152,16 @@ test("Jet Hub 备份/导出同步覆盖全部平行渠道，并可合并导入",
         format: "kbot/accounts",
         version: 1,
         accounts: [
-          { name: "KB", enabled: true, nickname: "KB", userId: "u-kb", utdId: "utd-kb", kpsWg: "k", signWg: "s", vcode: "v" },
+          {
+            name: "KB",
+            enabled: true,
+            nickname: "KB",
+            userId: "u-kb",
+            utdId: "utd-kb",
+            kpsWg: "k",
+            signWg: "s",
+            vcode: "v",
+          },
         ],
       },
       quwork2: {
@@ -182,7 +191,10 @@ test("Jet Hub 备份/导出同步覆盖全部平行渠道，并可合并导入",
   const selected = await rpc(app.origin, "backup.export", { accountIds: [] })
   assert.equal(selected.ok, true)
   for (const key of parallelKeys) {
-    assert.ok(selected.value.payload[key] && typeof selected.value.payload[key] === "object", `选中导出缺少平行渠道：${key}`)
+    assert.ok(
+      selected.value.payload[key] && typeof selected.value.payload[key] === "object",
+      `选中导出缺少平行渠道：${key}`,
+    )
   }
 })
 

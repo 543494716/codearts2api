@@ -38,7 +38,12 @@ export function stripForceLogin(raw: unknown): string {
 async function call(
   base: string,
   path: string,
-  { method = "GET", body, clientVersion = DEFAULT_CLIENT_VERSION, timeoutMs = 15_000 }: OAuthRequestOptions & { method?: string; body?: unknown } = {},
+  {
+    method = "GET",
+    body,
+    clientVersion = DEFAULT_CLIENT_VERSION,
+    timeoutMs = 15_000,
+  }: OAuthRequestOptions & { method?: string; body?: unknown } = {},
 ): Promise<any> {
   const headers: Record<string, string> = {
     accept: "application/json",
@@ -65,7 +70,11 @@ async function call(
 
   const text = await readCappedResponseText(res, { label: "OAuth broker response" })
   if (!res.ok) {
-    throw new AtomCodeError(res.status, `broker returned ${res.status}: ${text.slice(0, 200) || "empty response"}`, text)
+    throw new AtomCodeError(
+      res.status,
+      `broker returned ${res.status}: ${text.slice(0, 200) || "empty response"}`,
+      text,
+    )
   }
   try {
     return JSON.parse(text)

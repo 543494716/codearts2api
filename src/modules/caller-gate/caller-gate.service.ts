@@ -32,7 +32,14 @@ const BODY_CAP = 32 * 1024 * 1024
  * 上游新增任何需要看 model 的路由都必须同步加入本集合，否则该路由的白名单判定失效
  * （只做鉴权、不比对 groups[].allow）。
  */
-const MODEL_PATHS = new Set(["/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/embeddings"])
+const MODEL_PATHS = new Set([
+  "/v1/chat/completions",
+  "/v1/completions",
+  "/v1/responses",
+  "/v1/embeddings",
+  "/v1/messages",
+  "/v1/messages/count_tokens",
+])
 
 /** 走聚合路由的前缀：白名单不是 `*` 时必须显式授权。 */
 const AGGREGATE_PREFIXES = ["aggregate/*", "jet-hub-auto/*"]
@@ -338,8 +345,11 @@ export function createCallerGate(options: any = {}) {
     if (!store) return null // 闸门未启用
     const header = String(request.headers?.authorization ?? "")
     const match = /^Bearer\s+(.+)$/i.exec(header.trim())
-    if (!match) return { unknown: true }
-    const digest = sha256(match[1].trim())
+    // Anthropic 客户端（/v1/messages）使用 x-api-key 而不是 Authorization: Bearer。
+    const apiKeyHeader = !match ? String(request.headers?.["x-api-key"] ?? "").trim() : ""
+    const key = match ? match[1].trim() : apiKeyHeader
+    if (key === "") return { unknown: true }
+    const digest = sha256(key)
 
     const masterKey = await upstreamKeyValue()
     if (masterKey && hexEqual(sha256(String(masterKey).trim()), digest)) return masterEntry()

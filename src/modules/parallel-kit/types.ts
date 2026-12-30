@@ -62,7 +62,31 @@ export interface ParallelChannel {
   displayName: string
   router: Router
   /** `headers` 为原始请求头（可选，供渠道做会话粘滞等判定）。 */
-  handleChat(res: ServerResponse, body: any, model: string, signal?: AbortSignal, headers?: Record<string, any>): Promise<void>
+  handleChat(
+    res: ServerResponse,
+    body: any,
+    model: string,
+    signal?: AbortSignal,
+    headers?: Record<string, any>,
+  ): Promise<void>
+  /** Anthropic Messages API 入口（/v1/messages，仅支持该协议的渠道实现）。 */
+  handleMessages?(
+    res: ServerResponse,
+    body: any,
+    model: string,
+    signal?: AbortSignal,
+    headers?: Record<string, any>,
+  ): Promise<void>
+  /** Anthropic /v1/messages/count_tokens 入口（仅支持该协议的渠道实现）。 */
+  handleTokenCount?(body: any, model?: string): { input_tokens: number } | Promise<{ input_tokens: number }>
+  /** OpenAI Responses API 入口（/v1/responses，仅支持该协议的渠道实现）。 */
+  handleResponses?(
+    res: ServerResponse,
+    body: any,
+    model: string,
+    signal?: AbortSignal,
+    headers?: Record<string, any>,
+  ): Promise<void>
   /** 模型名是否命中本渠道（默认按 `prefix/` 判断，支持别名的渠道可实现）。 */
   matchesModel?(model: string): boolean
   /** 渠道是否已自行压缩对话历史（true 时网关跳过通用 OpenAI 层压缩）。 */

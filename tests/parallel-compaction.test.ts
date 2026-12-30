@@ -110,9 +110,7 @@ test("单条超大 tool 结果就地限幅并压到窗口内，保持工具配�
     {
       role: "assistant",
       content: "",
-      tool_calls: [
-        { id: "call_huge", type: "function", function: { name: "read_file", arguments: "{}" } },
-      ],
+      tool_calls: [{ id: "call_huge", type: "function", function: { name: "read_file", arguments: "{}" } }],
     },
     { role: "tool", tool_call_id: "call_huge", content: huge },
   ]

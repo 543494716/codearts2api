@@ -681,3 +681,23 @@ export async function fetchViaProxy(
     req.end()
   })
 }
+
+/**
+ * 为 WebSocket 等非 fetch 流量建立经代理到目标主机的隧道（供平行渠道设备隧道复用）。
+ * 返回已连到 targetHost:targetPort 的 socket；useTls 为 true 时已完成 TLS 握手（SNI = targetHost）。
+ */
+export async function openProxyTunnel(
+  proxy: ParsedProxyUrl,
+  targetHost: string,
+  targetPort: number,
+  useTls: boolean,
+  options: ProxyTransportOptions & { signal?: AbortSignal | null } = {},
+): Promise<net.Socket> {
+  const timeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
+  const host = targetHost.replace(/^\[|\]$/g, "")
+  const raw =
+    proxy.protocol === "socks5" || proxy.protocol === "socks5h"
+      ? await openSocks5Tunnel(proxy, host, targetPort, timeoutMs, options.signal)
+      : await openHttpConnectTunnel(proxy, host, targetPort, timeoutMs, options.signal)
+  return useTls ? await upgradeToTls(raw, host, timeoutMs, options.signal) : raw
+}

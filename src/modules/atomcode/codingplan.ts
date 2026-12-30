@@ -46,14 +46,22 @@ async function request(base: string, path: string, token: string, opts: CodingPl
   }
   const text = await readCappedResponseText(res, { label: "CodingPlan response" })
   if (!res.ok) {
-    const error = new AtomCodeError(res.status, `CodingPlan returned ${res.status}: ${text.slice(0, 200) || "empty response"}`, text)
+    const error = new AtomCodeError(
+      res.status,
+      `CodingPlan returned ${res.status}: ${text.slice(0, 200) || "empty response"}`,
+      text,
+    )
     if (res.status === 401 || res.status === 403) error.signIn = "expired"
     throw error
   }
   try {
     return JSON.parse(text)
   } catch {
-    throw new AtomCodeError(res.status, `CodingPlan did not answer JSON: ${text.slice(0, 120) || "empty response"}`, text)
+    throw new AtomCodeError(
+      res.status,
+      `CodingPlan did not answer JSON: ${text.slice(0, 120) || "empty response"}`,
+      text,
+    )
   }
 }
 
@@ -274,7 +282,9 @@ export function normalizeModel(
   const id = typeof raw.display_model_name === "string" ? raw.display_model_name.trim() : ""
   if (!id) return null
   const levels = Array.isArray(raw.reasoning_effort_levels)
-    ? raw.reasoning_effort_levels.filter((l: unknown): l is string => typeof l === "string" && l.trim() !== "").map((l: string) => l.trim())
+    ? raw.reasoning_effort_levels
+        .filter((l: unknown): l is string => typeof l === "string" && l.trim() !== "")
+        .map((l: string) => l.trim())
     : []
   const declaredBaseURL = typeof raw.base_url === "string" ? raw.base_url.trim() : ""
   const baseUrl = declaredBaseURL ? trustedModelBaseURL(declaredBaseURL) : undefined

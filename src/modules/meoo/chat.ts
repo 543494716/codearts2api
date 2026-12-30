@@ -67,7 +67,11 @@ export async function relayMeooResponse(
     const payload = await readBody(upstream).catch(() => null)
     // 仅返回脱敏后的错误体；是否重试由调用方按 status/错误码决定。
     const msg = upstreamErrorMessageOf(upstream.status, payload, options.secrets)
-    return { wrote: false, status: upstream.status, error: Object.assign(new Error(msg), { code: errorCodeOf(payload) }) }
+    return {
+      wrote: false,
+      status: upstream.status,
+      error: Object.assign(new Error(msg), { code: errorCodeOf(payload) }),
+    }
   }
   const contentType = (upstream.headers.get("content-type") ?? "").toLowerCase()
   if (contentType.includes("application/json")) {
@@ -129,7 +133,13 @@ function writeSseFromCompletion(res: ServerResponse, payload: Record<string, any
   res.write(
     `data: ${JSON.stringify({
       ...base,
-      choices: [{ index: 0, delta: {}, finish_reason: typeof choice?.finish_reason === "string" ? choice.finish_reason : "stop" }],
+      choices: [
+        {
+          index: 0,
+          delta: {},
+          finish_reason: typeof choice?.finish_reason === "string" ? choice.finish_reason : "stop",
+        },
+      ],
       ...(payload.usage === undefined ? {} : { usage: payload.usage }),
     })}\n\n`,
   )
@@ -217,7 +227,9 @@ async function relaySse(
           typeof parsed.error?.message === "string" ? parsed.error.message : JSON.stringify(parsed.error),
           options.secrets,
         )
-        res.write(`data: ${JSON.stringify({ error: { message, type: "upstream_error", code: "upstream_stream_error" } })}\n\n`)
+        res.write(
+          `data: ${JSON.stringify({ error: { message, type: "upstream_error", code: "upstream_stream_error" } })}\n\n`,
+        )
         return
       }
       if (typeof parsed.model === "string") parsed.model = requestedModel
@@ -247,7 +259,9 @@ async function relaySse(
   } catch (error) {
     if (!res.writableEnded) {
       const message = redactText(error instanceof Error ? error.message : String(error), options.secrets)
-      res.write(`data: ${JSON.stringify({ error: { message, type: "upstream_error", code: "meoo_stream_incomplete" } })}\n\n`)
+      res.write(
+        `data: ${JSON.stringify({ error: { message, type: "upstream_error", code: "meoo_stream_incomplete" } })}\n\n`,
+      )
       res.write("data: [DONE]\n\n")
     }
   } finally {

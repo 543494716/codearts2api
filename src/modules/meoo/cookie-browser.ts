@@ -54,11 +54,7 @@ export interface CookieBrowserHooks {
   /** 校验 Cookie 并识别身份；未登录时抛错（下一次轮询继续重试）。 */
   verify(cookie: string): Promise<MeooIdentity>
   /** Cookie 可用后的落盘动作；返回账号 id 与提示文案。身份不匹配等终态错误直接抛错。 */
-  save(
-    cookie: string,
-    identity: MeooIdentity,
-    targetAccountId: string,
-  ): Promise<{ accountId: string; message: string }>
+  save(cookie: string, identity: MeooIdentity, targetAccountId: string): Promise<{ accountId: string; message: string }>
 }
 
 function messageOf(error: unknown): string {
@@ -163,7 +159,12 @@ export class CookieBrowser {
     if (targetAccountId !== "" && this.running && this.targetAccountId !== targetAccountId) {
       return { status: "idle", error: "", browser: "", hint: "没有进行中的浏览器登录" }
     }
-    if (targetAccountId !== "" && !this.running && this.state.targetId !== undefined && this.state.targetId !== targetAccountId) {
+    if (
+      targetAccountId !== "" &&
+      !this.running &&
+      this.state.targetId !== undefined &&
+      this.state.targetId !== targetAccountId
+    ) {
       return { status: "idle", error: "", browser: "", hint: "没有进行中的浏览器登录" }
     }
     return { ...this.state }

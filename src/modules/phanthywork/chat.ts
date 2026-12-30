@@ -640,7 +640,13 @@ class Parser {
             return
           case "input_json_delta": {
             const toolIndex = [...this.toolNames.keys()].indexOf(index)
-            emitterToolArgs(emitter, toolIndex < 0 ? 0 : toolIndex, pickRawStr(delta, ["partial_json"]), res, wantStream)
+            emitterToolArgs(
+              emitter,
+              toolIndex < 0 ? 0 : toolIndex,
+              pickRawStr(delta, ["partial_json"]),
+              res,
+              wantStream,
+            )
             return
           }
           default:
@@ -968,9 +974,7 @@ export async function handlePhanthyChat(
               : classified.kind === "token_expired"
                 ? "authentication_error"
                 : "api_error",
-          ...(classified.kind === "context_window_exceeded"
-            ? { code: CONTEXT_WINDOW_EXCEEDED_CODE }
-            : {}),
+          ...(classified.kind === "context_window_exceeded" ? { code: CONTEXT_WINDOW_EXCEEDED_CODE } : {}),
         },
       })
     } else if (!res.writableEnded) {

@@ -41,7 +41,10 @@ function labelOf(status: string): string {
 }
 
 function autoLabel(channel: ParallelChannelUi): string {
-  if (channel.cookieLogin === true) return "网页登录 / 设备码"
+  if (channel.cookieLogin === true) {
+    if (channel.slug === "freecode") return "网页登录 / 粘贴 Cookie"
+    return channel.slug === "capy" ? "网页登录 / 账号密码" : "网页登录 / 设备码"
+  }
   if (channel.login === "oauth") return "浏览器授权"
   if (channel.login === "device") return "设备码登录"
   if (channel.login === "browser") return "网页登录"
@@ -549,13 +552,14 @@ export function ParallelLogin({ open, channel, onClose, onDone, onUpdated }: Pro
     }
     setBusy("manual")
     setError("")
-    // multi（SCNet）/ paste（PhanthyWork）/ token（Codar）/ device 非门户（Meoo）接受纯文本，由后端识别凭据类型。
+    // multi（SCNet）/ paste（PhanthyWork）/ token（Codar）/ device 非门户（Meoo）/ freecode 接受纯文本，由后端识别凭据类型。
     if (
       channel.login === "multi" ||
       channel.login === "paste" ||
       channel.login === "inkstone" ||
       channel.login === "token" ||
-      (channel.login === "device" && channel.devicePortal !== true)
+      (channel.login === "device" && channel.devicePortal !== true) ||
+      channel.slug === "freecode"
     ) {
       try {
         await api.importAccount({ raw: manual.trim(), fileName: "手动粘贴", remember })
@@ -679,9 +683,9 @@ export function ParallelLogin({ open, channel, onClose, onDone, onUpdated }: Pro
                   </div>
                 ) : null}
                 <p className={styles.hint}>
-                  在独立浏览器窗口登录 meoo.com（可登录任意账号，登录后自动抓取完整网页 Cookie 并保存账号，
-                  同时领取每日登录积分）。登录成功后弹窗保持打开，可以继续点击「网页登录」登录其它账号，
-                  每次登录会新增账号（同一用户则更新凭据）；也可在「手动导入」粘贴 Cookie 或个人 AK。
+                  {channel.slug === "capy"
+                    ? "在弹出的独立浏览器窗口打开 capy.ai 登录页（支持邮箱密码 / 邮箱验证码 / Google 等方式，已按渠道代理配置自动挂代理）；登录成功后自动抓取 Clerk Cookie、换取会话、签发 API Key 并绑定并上线设备隧道，窗口自动关闭。弹窗保持打开可继续登录其它账号（同一用户则更新凭据）；也可用下方邮箱密码登录，或在「手动导入」粘贴聚据。"
+                    : "在独立浏览器窗口登录 meoo.com（可登录任意账号，登录后自动抓取完整网页 Cookie 并保存账号，同时领取每日登录积分）。登录成功后弹窗保持打开，可以继续点击「网页登录」登录其它账号，每次登录会新增账号（同一用户则更新凭据）；也可在「手动导入」粘贴 Cookie 或个人 AK。"}
                 </p>
               </>
             ) : null}
@@ -722,11 +726,17 @@ export function ParallelLogin({ open, channel, onClose, onDone, onUpdated }: Pro
             {channel.login === "credentials" ? (
               <>
                 <label className={styles.field}>
-                  {channel.slug === "teleagent" ? "账户" : "账号（手机号）"}
+                  {channel.slug === "capy" ? "邮箱" : channel.slug === "teleagent" ? "账户" : "账号（手机号）"}
                   <input
                     type="text"
                     value={loginAccount}
-                    placeholder={channel.slug === "teleagent" ? "TeleAgent 账户" : "TeleAgent 手机号"}
+                    placeholder={
+                      channel.slug === "capy"
+                        ? "Capy 注册邮箱"
+                        : channel.slug === "teleagent"
+                          ? "TeleAgent 账户"
+                          : "TeleAgent 手机号"
+                    }
                     autoComplete="username"
                     onChange={(event) => setLoginAccount(event.target.value)}
                   />
@@ -741,10 +751,14 @@ export function ParallelLogin({ open, channel, onClose, onDone, onUpdated }: Pro
                     onChange={(event) => setLoginPassword(event.target.value)}
                   />
                 </label>
-                <label className={styles.switchRow}>
-                  <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
-                  记住密码（会话失效时自动重登）
-                </label>
+                {channel.slug === "capy" ? (
+                  <p className={styles.hint}>密码只用于本次 Clerk 登录，不会写入磁盘或日志。</p>
+                ) : (
+                  <label className={styles.switchRow}>
+                    <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
+                    记住密码（会话失效时自动重登）
+                  </label>
+                )}
                 <div className={styles.toolbar}>
                   <button
                     type="button"
@@ -1072,8 +1086,8 @@ export function ParallelLogin({ open, channel, onClose, onDone, onUpdated }: Pro
                   </button>
                 </div>
                 <p className={styles.hint}>
-                  「网页登录」会拉起独立浏览器窗口打开 Codar 网页端（支持微信扫码 / 手机号登录），登录后自动抓取
-                  JWT 并保存账号；令牌也可手动粘贴，或从本机 Codar 客户端的 ~/.codar/config.json
+                  「网页登录」会拉起独立浏览器窗口打开 Codar 网页端（支持微信扫码 / 手机号登录），登录后自动抓取 JWT
+                  并保存账号；令牌也可手动粘贴，或从本机 Codar 客户端的 ~/.codar/config.json
                   （provider_profiles[].speedai.token）导入全部令牌。每次登录会新增或更新对应账号。
                 </p>
               </>
@@ -1125,7 +1139,7 @@ export function ParallelLogin({ open, channel, onClose, onDone, onUpdated }: Pro
               </>
             ) : null}
 
-            {channel.login === "oauth" || channel.login === "browser" ? (
+            {(channel.login === "oauth" || channel.login === "browser") && channel.cookieLogin !== true ? (
               <div className={styles.toolbar}>
                 <button type="button" className="c2a-btn" disabled={busy === "start"} onClick={() => void startAuto()}>
                   {busy === "start" ? "发起中…" : active ? "重新打开授权页" : `开始${autoLabel(channel)}`}

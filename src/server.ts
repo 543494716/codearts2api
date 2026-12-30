@@ -37,6 +37,8 @@ import { createInkstone } from "./modules/inkstone/index.ts"
 import { createCodar } from "./modules/codar/index.ts"
 import { createAtomCode } from "./modules/atomcode/index.ts"
 import { createMeoo } from "./modules/meoo/index.ts"
+import { createCapy } from "./modules/capy/index.ts"
+import { createFreecode } from "./modules/freecode/index.ts"
 import { beijingDayKey, configureCheckinLogFile, readParallelCheckins } from "./modules/parallel-kit/checkin-log.ts"
 import { createPluginMarket } from "./modules/plugin-market/index.ts"
 import { providerIds, readGatewayState } from "./modules/gateway/gateway.service.ts"
@@ -245,7 +247,24 @@ export async function createHttpServer(host, options: any = {}) {
   const codar = await createCodar({ dataDir: join(host.home, "codar") })
   const atomcode = await createAtomCode({ dataDir: join(host.home, "atomcode") })
   const meoo = await createMeoo({ dataDir: join(host.home, "meoo") })
-  const extraChannels = [kroworkCn, kroworkGlobal, kbot, quwork2, teleagent, catpaw, scnet, phanthywork, inkstone, codar, atomcode, meoo]
+  const capy = await createCapy({ dataDir: join(host.home, "capy") })
+  const freecode = await createFreecode({ dataDir: join(host.home, "freecode") })
+  const extraChannels = [
+    kroworkCn,
+    kroworkGlobal,
+    kbot,
+    quwork2,
+    teleagent,
+    catpaw,
+    scnet,
+    phanthywork,
+    inkstone,
+    codar,
+    atomcode,
+    meoo,
+    capy,
+    freecode,
+  ]
   // Jet Hub「备份 / 导出」统一挂载的全部平行渠道：导出写入同名子结构，导入按同名读取。
   const parallelBackupChannels: Record<
     string,
@@ -317,6 +336,14 @@ export async function createHttpServer(host, options: any = {}) {
     meoo: {
       export: () => meoo.exportBundle(),
       import: (raw, mode) => meoo.importBundle(raw, mode),
+    },
+    capy: {
+      export: () => capy.exportBundle(),
+      import: (raw, mode) => capy.importBundle(raw, mode),
+    },
+    freecode: {
+      export: () => freecode.exportBundle(),
+      import: (raw, mode) => freecode.importBundle(raw, mode),
     },
   }
   // 插件市场：插件装到 <home>/plugins，与账号池同盘；rootDir 用于定位 vendor/pnpm
@@ -439,6 +466,8 @@ export async function createHttpServer(host, options: any = {}) {
       "/admin/api/codar",
       "/admin/api/atomcode",
       "/admin/api/meoo",
+      "/admin/api/capy",
+      "/admin/api/freecode",
       "/admin/api/parallel-checkin",
       "/admin/plugins/api",
       "/admin/plugins/client",
@@ -471,6 +500,8 @@ export async function createHttpServer(host, options: any = {}) {
   adminApi.use("/api/codar", adminGuard, codar.router)
   adminApi.use("/api/atomcode", adminGuard, atomcode.router)
   adminApi.use("/api/meoo", adminGuard, meoo.router)
+  adminApi.use("/api/capy", adminGuard, capy.router)
+  adminApi.use("/api/freecode", adminGuard, freecode.router)
   // 总览「平行渠道签到记录」：手动 / 自动签到统一事件流（全部平行渠道共用一个 JSONL）。
   adminApi.get("/api/parallel-checkin", adminGuard, (req, res) => {
     const rawLimit = Number(req.query?.limit)

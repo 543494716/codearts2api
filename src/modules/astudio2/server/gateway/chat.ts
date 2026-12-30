@@ -78,14 +78,7 @@ export class ChatGateway {
       const error = primary.error
       const status = error instanceof GatewayError ? error.status : 502
       const code = error instanceof GatewayError ? error.code : "upstream_unavailable"
-      await this.writeError(
-        res,
-        status,
-        code,
-        error instanceof Error ? error.message : String(error),
-        input,
-        startedAt,
-      )
+      await this.writeError(res, status, code, error instanceof Error ? error.message : String(error), input, startedAt)
       return
     }
     if (primary.kind === "ok") {
@@ -107,7 +100,14 @@ export class ChatGateway {
         const error = legacy.error
         const status = error instanceof GatewayError ? error.status : 502
         const code = error instanceof GatewayError ? error.code : "upstream_unavailable"
-        await this.writeError(res, status, code, error instanceof Error ? error.message : String(error), input, startedAt)
+        await this.writeError(
+          res,
+          status,
+          code,
+          error instanceof Error ? error.message : String(error),
+          input,
+          startedAt,
+        )
         return
       }
       if (legacy.kind === "ok") {
@@ -164,11 +164,7 @@ export class ChatGateway {
     if (last === undefined) {
       return { kind: "error", error: new GatewayError(502, "upstream_unavailable", "上游请求失败") }
     }
-    if (
-      last.result.response.status === 400 &&
-      !this.diagnosed &&
-      !input.signal.aborted
-    ) {
+    if (last.result.response.status === 400 && !this.diagnosed && !input.signal.aborted) {
       await last.result.response.body?.cancel().catch(() => undefined)
       const fix = await this.diagnose(path, body, input, stream)
       if (fix !== undefined) {

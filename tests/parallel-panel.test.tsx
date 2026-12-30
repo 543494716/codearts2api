@@ -271,15 +271,20 @@ test("KroWork 国际版：设置页代理卡片支持启用、状态展示、测
     const testReq = REQUESTS.find((item) => item.path === "/admin/api/krowork/proxy/test")
     expect(testReq).toBeTruthy()
     const sent = JSON.parse(testReq!.body)
-    expect(sent).toMatchObject({ enabled: true, type: "socks5", host: "127.0.0.1", port: 7897, username: "u", password: "p" })
+    expect(sent).toMatchObject({
+      enabled: true,
+      type: "socks5",
+      host: "127.0.0.1",
+      port: 7897,
+      username: "u",
+      password: "p",
+    })
   })
 
   // 保存代理设置：随设置一起 PUT /settings
   fireEvent.click(screen.getByRole("button", { name: "保存代理设置" }))
   await waitFor(() => {
-    const saveReq = REQUESTS.find(
-      (item) => item.path === "/admin/api/krowork/settings" && item.method === "PUT",
-    )
+    const saveReq = REQUESTS.find((item) => item.path === "/admin/api/krowork/settings" && item.method === "PUT")
     expect(saveReq).toBeTruthy()
     const sent = JSON.parse(saveReq!.body)
     expect(sent.proxy).toMatchObject({

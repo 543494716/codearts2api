@@ -122,7 +122,9 @@ export class DeviceSessionManager {
     return { sessionId, url, expiresAt }
   }
 
-  get(sessionId: string): { url: string; expiresAt: number; accountId: string; result: Record<string, any> | null } | undefined {
+  get(
+    sessionId: string,
+  ): { url: string; expiresAt: number; accountId: string; result: Record<string, any> | null } | undefined {
     const session = this.sessions.get(sessionId)
     if (!session) return undefined
     if (Date.now() >= session.expiresAt) {

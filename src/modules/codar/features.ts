@@ -170,7 +170,8 @@ export async function claimDailySign(creds: CodarCreds): Promise<CodarSignResult
   return {
     granted,
     expireAt: isoTimeMs(d["expire_at"] ?? d["expires_at"]),
-    agentBalance: d["agent_balance"] === undefined || d["agent_balance"] === null ? undefined : Number(d["agent_balance"]) || 0,
+    agentBalance:
+      d["agent_balance"] === undefined || d["agent_balance"] === null ? undefined : Number(d["agent_balance"]) || 0,
   }
 }
 

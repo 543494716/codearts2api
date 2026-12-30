@@ -578,12 +578,7 @@ function ModelsTab({
           <h2 className={styles.cardTitle}>可用模型</h2>
           <div className={styles.rowActions}>
             <span className={styles.hint}>共 {models.length} 个</span>
-            <button
-              type="button"
-              className="c2a-btn"
-              onClick={onRefresh}
-              disabled={refreshing}
-            >
+            <button type="button" className="c2a-btn" onClick={onRefresh} disabled={refreshing}>
               {refreshing ? "刷新中…" : "刷新模型目录"}
             </button>
           </div>

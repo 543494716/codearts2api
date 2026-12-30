@@ -173,11 +173,7 @@ export interface CodarRequestOptions {
  * 统一 JSON 请求：`Content-Type: application/json` + 可选 Bearer，
  * 校验 `{code, success}` 信封（非 2xx / code!=200 / success=false 均抛 CodarError）。
  */
-export async function codarJsonRequest(
-  base: string,
-  path: string,
-  options: CodarRequestOptions = {},
-): Promise<any> {
+export async function codarJsonRequest(base: string, path: string, options: CodarRequestOptions = {}): Promise<any> {
   const method = options.method ?? "POST"
   const timeoutMs = options.timeoutMs ?? 30_000
   const headers: Record<string, string> = {

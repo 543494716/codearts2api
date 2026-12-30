@@ -37,14 +37,15 @@ import {
   onboardProject,
   type UpstreamOptions,
 } from "./account.ts"
+import { CatalogCache, effectiveAliases, fetchUpstreamModels, resolveAlias, type CatalogSnapshot } from "./catalog.ts"
 import {
-  CatalogCache,
-  effectiveAliases,
-  fetchUpstreamModels,
-  resolveAlias,
-  type CatalogSnapshot,
-} from "./catalog.ts"
-import { BALANCE_PARK_MS, cooldownKind, forceStreamUsage, relayMeooResponse, shapeChatRequest, type AttemptResult } from "./chat.ts"
+  BALANCE_PARK_MS,
+  cooldownKind,
+  forceStreamUsage,
+  relayMeooResponse,
+  shapeChatRequest,
+  type AttemptResult,
+} from "./chat.ts"
 import { runCheckin } from "./checkin.ts"
 import { CookieBrowser } from "./cookie-browser.ts"
 import { DeviceSessionManager, type DeviceState } from "./device.ts"
@@ -215,8 +216,7 @@ export async function createMeoo(options: MeooOptions): Promise<ParallelChannel>
 
   function settingsView(): MeooSettings {
     const s = state.settings
-    const n = (value: unknown, fallback: number): number =>
-      Number.isFinite(Number(value)) ? Number(value) : fallback
+    const n = (value: unknown, fallback: number): number => (Number.isFinite(Number(value)) ? Number(value) : fallback)
     const aliases: Record<string, string> = {}
     for (const [k, v] of Object.entries(asRecord(s["aliases"]))) {
       if (typeof k === "string" && k.trim() !== "" && typeof v === "string" && v.trim() !== "") {
@@ -228,7 +228,10 @@ export async function createMeoo(options: MeooOptions): Promise<ParallelChannel>
       autoCheckin: s["autoCheckin"] !== false,
       checkinHour: Math.min(23, Math.max(0, Math.floor(n(s["checkinHour"], DEFAULT_SETTINGS.checkinHour)))),
       keepaliveEnabled: s["keepaliveEnabled"] === true,
-      keepaliveRefreshSec: Math.min(86_400, Math.max(60, Math.floor(n(s["keepaliveRefreshSec"], DEFAULT_SETTINGS.keepaliveRefreshSec)))),
+      keepaliveRefreshSec: Math.min(
+        86_400,
+        Math.max(60, Math.floor(n(s["keepaliveRefreshSec"], DEFAULT_SETTINGS.keepaliveRefreshSec))),
+      ),
       selectedAccountId: typeof s["selectedAccountId"] === "string" ? s["selectedAccountId"] : "",
       requestTimeoutSeconds: clampTimeoutSeconds(s["requestTimeoutSeconds"]),
       defaultMaxTokens: Math.max(0, Math.floor(n(s["defaultMaxTokens"], DEFAULT_SETTINGS.defaultMaxTokens))),
@@ -342,11 +345,7 @@ export async function createMeoo(options: MeooOptions): Promise<ParallelChannel>
     store.touch()
   }
 
-  function recordFailure(
-    account: StoredAccount,
-    message: string,
-    kind: "none" | "soft" | "hard" | "balance",
-  ): void {
+  function recordFailure(account: StoredAccount, message: string, kind: "none" | "soft" | "hard" | "balance"): void {
     const settings = settingsView()
     const rt = runtimeOf(account.id)
     const clean = redactText(message, secretsOf(credsOf(account)))
@@ -593,7 +592,9 @@ export async function createMeoo(options: MeooOptions): Promise<ParallelChannel>
         await ensureProject(account)
         await refreshAccountInternal(account)
       } catch (error) {
-        console.warn(`[meoo] 账号 ${accountLabel(account)} 初始化失败：${redactText(errorMessage(error), secretsOf(credsOf(account)))}`)
+        console.warn(
+          `[meoo] 账号 ${accountLabel(account)} 初始化失败：${redactText(errorMessage(error), secretsOf(credsOf(account)))}`,
+        )
       }
       await refreshCatalog(true).catch(() => undefined)
       if (settingsView().autoCheckin) {
@@ -869,10 +870,12 @@ export async function createMeoo(options: MeooOptions): Promise<ParallelChannel>
     return cookieBrowser?.cancel(id) ?? { ok: true }
   }
 
-
   /* ---------------------------------------------------------- 凭据导入与账号接入 */
 
-  async function addFromCreds(creds: MeooCreds, opts: { name?: string; enabled?: boolean } = {}): Promise<StoredAccount> {
+  async function addFromCreds(
+    creds: MeooCreds,
+    opts: { name?: string; enabled?: boolean } = {},
+  ): Promise<StoredAccount> {
     if (creds.cookie === "" && creds.personalAK === "") {
       throw fail("缺少 Cookie 或个人 AK（meoo_ak_ 开头）", 400)
     }
@@ -903,7 +906,9 @@ export async function createMeoo(options: MeooOptions): Promise<ParallelChannel>
         const certified = await ensureProject(account)
         void certified
       } catch (error) {
-        console.warn(`[meoo] 账号 ${accountLabel(account)} 开通失败：${redactText(errorMessage(error), secretsOf(merged))}`)
+        console.warn(
+          `[meoo] 账号 ${accountLabel(account)} 开通失败：${redactText(errorMessage(error), secretsOf(merged))}`,
+        )
       }
     }
     try {
@@ -947,7 +952,11 @@ export async function createMeoo(options: MeooOptions): Promise<ParallelChannel>
       throw fail(record.message, 400)
     }
     const startedAt = Date.now()
-    const outcome = await runCheckin(apiBase, creds.cookie, Math.min(20_000, settingsView().requestTimeoutSeconds * 1000))
+    const outcome = await runCheckin(
+      apiBase,
+      creds.cookie,
+      Math.min(20_000, settingsView().requestTimeoutSeconds * 1000),
+    )
     const finishedAt = Date.now()
     if (outcome.credentialInvalid) {
       recordFailure(account, outcome.error, "hard")
@@ -1210,11 +1219,7 @@ export async function createMeoo(options: MeooOptions): Promise<ParallelChannel>
     if (keys.length === 0) {
       return catalog.current()
     }
-    return catalog.refresh(
-      keys,
-      (projectAK) => fetchUpstreamModels(aiBase, projectAK),
-      force,
-    )
+    return catalog.refresh(keys, (projectAK) => fetchUpstreamModels(aiBase, projectAK), force)
   }
 
   /**
@@ -1473,7 +1478,16 @@ export async function createMeoo(options: MeooOptions): Promise<ParallelChannel>
       recordFailure(account, error.message, kind)
       lastError = error
       lastStatus = result.status
-      if (!(result.status === 401 || result.status === 403 || result.status === 429 || result.status === 502 || result.status === 503 || kind === "balance")) {
+      if (
+        !(
+          result.status === 401 ||
+          result.status === 403 ||
+          result.status === 429 ||
+          result.status === 502 ||
+          result.status === 503 ||
+          kind === "balance"
+        )
+      ) {
         writeJson(res, result.status, channelErrorBody(result.status, error.message, "upstream_error"))
         return
       }
@@ -1666,7 +1680,10 @@ export async function createMeoo(options: MeooOptions): Promise<ParallelChannel>
         rt.cooldownUntil = 0
         // 顺带更新身份与积分
         const current = credsOf(account)
-        saveCreds(account, emptyCreds({ ...current, userId: identity.userId, username: identity.username, displayName: identity.name }))
+        saveCreds(
+          account,
+          emptyCreds({ ...current, userId: identity.userId, username: identity.username, displayName: identity.name }),
+        )
         if (current.personalAK !== "") {
           try {
             rt.points = await fetchPoints(upstreamOptions(account), current.personalAK)

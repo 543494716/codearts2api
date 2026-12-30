@@ -29,7 +29,9 @@ export function freePort(start: number, end: number): Promise<number> {
 export function findChromium(): string | undefined {
   const env = process.env
   if (env["C2A_BROWSER_PATH"]) return env["C2A_BROWSER_PATH"]
-  const roots = [env["LOCALAPPDATA"], env["PROGRAMFILES"], env["PROGRAMFILES(X86)"]].filter((item): item is string => !!item)
+  const roots = [env["LOCALAPPDATA"], env["PROGRAMFILES"], env["PROGRAMFILES(X86)"]].filter(
+    (item): item is string => !!item,
+  )
   const candidates: string[] = []
   for (const root of roots) {
     candidates.push(join(root, "Google", "Chrome", "Application", "chrome.exe"))
@@ -57,7 +59,11 @@ export function killTree(child: ChildProcess | undefined): void {
   if (!child?.pid) return
   if (process.platform === "win32") {
     try {
-      spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore", windowsHide: true, timeout: 5000 })
+      spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
+        stdio: "ignore",
+        windowsHide: true,
+        timeout: 5000,
+      })
     } catch {
       /* ignore */
     }
@@ -93,7 +99,9 @@ export function openAuthBrowser(
   const profile = createTempProfile(prefix)
   let child: ChildProcess | undefined
   try {
-    const proxyArgs = options.proxy ? [`--proxy-server=${options.proxy}`, "--proxy-bypass-list=127.0.0.1;localhost"] : []
+    const proxyArgs = options.proxy
+      ? [`--proxy-server=${options.proxy}`, "--proxy-bypass-list=127.0.0.1;localhost"]
+      : []
     child = spawn(
       exe,
       [
@@ -141,7 +149,9 @@ export async function launchBrowser(options: LaunchOptions): Promise<ChildProces
   const deadline = Date.now() + (options.timeoutMs ?? 30_000)
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`http://127.0.0.1:${options.cdpPort}/json/version`, { signal: AbortSignal.timeout(1200) })
+      const response = await fetch(`http://127.0.0.1:${options.cdpPort}/json/version`, {
+        signal: AbortSignal.timeout(1200),
+      })
       if (response.ok) return child
     } catch {
       /* 继续等 */
@@ -256,8 +266,7 @@ export async function cdpPageSnapshot(
     const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) })
     const targets = (await response.json()) as any[]
     const pages = targets.filter((item) => item?.type === "page" && item?.webSocketDebuggerUrl)
-    const page =
-      (urlPattern ? pages.find((item) => urlPattern.test(String(item.url ?? ""))) : undefined) ?? pages[0]
+    const page = (urlPattern ? pages.find((item) => urlPattern.test(String(item.url ?? ""))) : undefined) ?? pages[0]
     if (!page) return undefined
     const cookies = await cdpCookies(String(page.webSocketDebuggerUrl))
     return { url: String(page.url ?? ""), cookies }

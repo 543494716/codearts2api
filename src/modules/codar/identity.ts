@@ -38,7 +38,11 @@ function identityParts(value: unknown, assign: (value: string) => void): Part[] 
       parts.push({ value: item, set: (next) => (value[index] = next) })
       continue
     }
-    if (isRecord(item) && (item["type"] === "text" || item["type"] === "input_text") && typeof item["text"] === "string") {
+    if (
+      isRecord(item) &&
+      (item["type"] === "text" || item["type"] === "input_text") &&
+      typeof item["text"] === "string"
+    ) {
       parts.push({ value: item["text"], set: (next) => (item["text"] = next) })
       continue
     }
@@ -116,7 +120,9 @@ function transformIdentity(container: Record<string, any>, key: string, rewrite:
 
   // 识别上一次生成的随机填充（仅当其后紧跟 Codar 身份行），避免重复执行时叠加身份行。
   let existingFill = 0
-  const fillMatch = /^([A-Za-z]{8,16})(?=You are an AI agent running on the Codar runtime\.\n)/.exec(prefix.slice(offset))
+  const fillMatch = /^([A-Za-z]{8,16})(?=You are an AI agent running on the Codar runtime\.\n)/.exec(
+    prefix.slice(offset),
+  )
   if (fillMatch !== null && prefix.slice(offset + fillMatch[0].length).startsWith(`${CODAR_IDENTITY}\n`)) {
     existingFill = fillMatch[0].length
   }

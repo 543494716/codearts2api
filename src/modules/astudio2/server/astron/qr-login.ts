@@ -57,9 +57,7 @@ export interface WechatQrCredentials {
   avatar?: string
 }
 
-export type WechatQrStart =
-  | { status: "ok"; fd: string; image: string; expiresAtMs: number }
-  | { status: "unavailable" }
+export type WechatQrStart = { status: "ok"; fd: string; image: string; expiresAtMs: number } | { status: "unavailable" }
 
 export type WechatQrPoll =
   | { status: "pending" }

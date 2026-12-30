@@ -241,7 +241,11 @@ function writeJsonSse(res: ServerResponse, payload: unknown, meta: RelayMeta, in
     typeof data["created"] === "number" && Number.isFinite(data["created"])
       ? Math.floor(data["created"])
       : Math.floor(meta.startedAt / 1000)
-  const chunk = (delta: Record<string, unknown>, finish: string | null = null, extra: Record<string, unknown> = {}) => ({
+  const chunk = (
+    delta: Record<string, unknown>,
+    finish: string | null = null,
+    extra: Record<string, unknown> = {},
+  ) => ({
     id,
     object: "chat.completion.chunk",
     created,
@@ -264,7 +268,9 @@ function writeJsonSse(res: ServerResponse, payload: unknown, meta: RelayMeta, in
     res.write(sseFrame(chunk({ tool_calls: msg["tool_calls"] })))
   }
   const finishReason =
-    typeof choices[0] === "object" && choices[0] !== null && typeof (choices[0] as Record<string, unknown>)["finish_reason"] === "string"
+    typeof choices[0] === "object" &&
+    choices[0] !== null &&
+    typeof (choices[0] as Record<string, unknown>)["finish_reason"] === "string"
       ? ((choices[0] as Record<string, unknown>)["finish_reason"] as string)
       : "stop"
   const usage = typeof data["usage"] === "object" && data["usage"] !== null ? data["usage"] : undefined
@@ -301,7 +307,11 @@ export async function relayResponsesToChatStream(
         res.write(sseFrame({ error: record["error"] }))
         res.write(sseFrame("[DONE]"))
         res.end()
-        return logOf(meta, { status: 502, error: truncate(JSON.stringify(record["error"]), 300), account: result.account })
+        return logOf(meta, {
+          status: 502,
+          error: truncate(JSON.stringify(record["error"]), 300),
+          account: result.account,
+        })
       }
       streamHeaders(res)
       const converted =

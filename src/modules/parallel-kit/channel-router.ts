@@ -59,7 +59,7 @@ function wrap(handler: (req: Request, res: Response) => Promise<void> | void) {
 
 export function createChannelRouter(service: ParallelService, options: { dataDir?: string } = {}): Router {
   const router = express.Router()
-  router.use(express.json({ limit: "4mb" }))
+  router.use(express.json({ limit: "32mb" }))
 
   router.get(
     "/endpoint",

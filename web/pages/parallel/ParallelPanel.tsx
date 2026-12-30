@@ -59,6 +59,32 @@ function proxySummaryOf(proxy: ProxyFormState): string {
   return `${proxy.type}://${proxy.host.trim()}:${proxy.port}`
 }
 
+function aliasesToText(value: unknown): string {
+  return Object.entries(asObj(value))
+    .map(([alias, target]) => `${alias}=${String(target ?? "")}`)
+    .join("\n")
+}
+
+function textToAliases(text: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (trimmed === "" || trimmed.startsWith("#")) continue
+    const eq = trimmed.indexOf("=")
+    if (eq <= 0) continue
+    const alias = trimmed.slice(0, eq).trim().toLowerCase()
+    const target = trimmed.slice(eq + 1).trim()
+    if (alias !== "" && target !== "") out[alias] = target
+  }
+  return out
+}
+
+const LONG_PROMPT_MODE_LABELS: Record<string, string> = {
+  chunk: "自动分片投喂",
+  truncate: "截断保留首尾",
+  reject: "直接拒绝 (400)",
+}
+
 export function ParallelPanel({ channel }: { channel: string }) {
   const ui = PARALLEL_CHANNELS[channel]
   const [api] = useState(() => createParallelApi(ui.slug))
@@ -87,6 +113,7 @@ export function ParallelPanel({ channel }: { channel: string }) {
   const [loading, setLoading] = useState(true)
   const [proxyTest, setProxyTest] = useState<{ ok: boolean; message: string } | null>(null)
   const [connectionTest, setConnectionTest] = useState<{ ok: boolean; message: string } | null>(null)
+  const [aliasText, setAliasText] = useState("")
 
   const load = useCallback(async () => {
     try {
@@ -105,6 +132,7 @@ export function ParallelPanel({ channel }: { channel: string }) {
       setSettings(nextSettings ?? {})
       // 指定账号/切换账号会同步改动轮换开关，重新加载时一并以服务端设置为准。
       setDraft(nextSettings ?? {})
+      setAliasText(aliasesToText(nextSettings?.modelAliases))
       setError("")
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err))
@@ -232,11 +260,74 @@ export function ParallelPanel({ channel }: { channel: string }) {
     const sec = Number(form.keepaliveRefreshSec)
     settingsSummary.push(`保活间隔：${Number.isFinite(sec) && sec > 0 ? `${Math.round(sec)} 秒` : "30 分钟"}`)
   }
+  if (ui.settings?.includes("capyToolsMode")) {
+    settingsSummary.push(`工具桥接：${String(form.toolsMode ?? "envelope") === "native" ? "native" : "envelope"}`)
+  }
+  if (ui.settings?.includes("capyRealtimeEnabled")) {
+    settingsSummary.push(`realtime 早期流式：${form.realtimeEnabled !== false ? "开" : "关"}`)
+  }
+  if (ui.settings?.includes("capyAllowBash")) {
+    settingsSummary.push(`本地 bash：${form.allowBash === true ? "开" : "关"}`)
+  }
+  if (ui.settings?.includes("capyTurnBehavior")) {
+    settingsSummary.push(
+      `续轮发送：${String(form.sendVia ?? "app")} · system 变化：${String(form.systemChangeAction ?? "rebuild")}`,
+    )
+  }
+  if (ui.settings?.includes("capyStall")) {
+    const sec = Number(form.firstTokenTimeoutSeconds)
+    const polls = Number(form.pollStallLimit)
+    settingsSummary.push(
+      `首 token/失速：${Number.isFinite(sec) && sec > 0 ? Math.round(sec) : 45} 秒 · 轮询上限：${Number.isFinite(polls) && polls > 0 ? Math.round(polls) : 24}`,
+    )
+  }
+  if (ui.settings?.includes("capyCompact")) {
+    const warn = Number(form.compactWarnTokens)
+    const rotate = Number(form.compactRotateTokens)
+    settingsSummary.push(
+      `compact 告警/轮转：${Number.isFinite(warn) && warn > 0 ? Math.round(warn) : 300000}/${Number.isFinite(rotate) && rotate > 0 ? Math.round(rotate) : 0}`,
+    )
+  }
+  if (ui.settings?.includes("capyPrewarm")) {
+    const count = Number(form.prewarmJams)
+    settingsSummary.push(`预热 jam：${Number.isFinite(count) && count > 0 ? Math.round(count) : 0}`)
+  }
+  if (ui.settings?.includes("capySession")) {
+    settingsSummary.push(
+      `会话持久化：${form.sessionPersistEnabled !== false ? "开" : "关"} · 最大切换：${Number(form.maxRotate) > 0 ? Math.round(Number(form.maxRotate)) : 3}`,
+    )
+  }
   if (ui.settings?.includes("autoRelogin")) {
     settingsSummary.push(`会话失效自动重登：${form.autoRelogin === true ? "开" : "关"}`)
   }
   if (ui.settings?.includes("gatewayRelayKey")) {
     settingsSummary.push(`网关 Relay Key：${String(form.gatewayRelayKey ?? "").trim() !== "" ? "已配置" : "官方内置"}`)
+  }
+  if (ui.settings?.includes("longPromptMode")) {
+    const mode = String(form.longPromptMode ?? "chunk")
+    settingsSummary.push(`长文本模式：${LONG_PROMPT_MODE_LABELS[mode] ?? mode}`)
+  }
+  if (ui.settings?.includes("pluginsMode")) {
+    settingsSummary.push(`云端插件：${form.pluginsMode === "default" ? "default" : "empty（关闭）"}`)
+  }
+  if (ui.settings?.includes("useScratchProject")) {
+    settingsSummary.push(
+      `项目/对话：${form.useScratchProject !== false ? "scratch 项目" : "普通项目"} · ${
+        form.resetChatPerRequest !== false ? "每请求新对话" : "复用暖对话"
+      }`,
+    )
+  }
+  if (ui.settings?.includes("maxPromptChars")) {
+    settingsSummary.push(
+      `长文本分片上限：${Number.isFinite(Number(form.maxPromptChars)) ? Math.round(Number(form.maxPromptChars)) : 15500} 字符 / ${
+        Number.isFinite(Number(form.maxPromptChunks)) ? Math.round(Number(form.maxPromptChunks)) : 24
+      } 片`,
+    )
+  }
+  if (ui.settings?.includes("modelAliases")) {
+    const aliases = asObj(form.modelAliases)
+    const count = Object.keys(aliases).length
+    settingsSummary.push(`模型别名：${count > 0 ? `${count} 条` : "未配置"}`)
   }
 
   const toggleAutoCheckin = async (value: boolean) => {
@@ -460,7 +551,79 @@ export function ParallelPanel({ channel }: { channel: string }) {
                 <section className={styles.card}>
                   <h2 className={styles.cardTitle}>额度</h2>
                   {quotaAccount === undefined ? (
-                    <p className={styles.hint}>还没有账号，请先登录或导入 KBot 凭据后刷新额度。</p>
+                    <p className={styles.hint}>
+                      {ui.slug === "freecode"
+                        ? "还没有账号，请先网页登录 Freecode 并刷新额度。"
+                        : "还没有账号，请先登录或导入 KBot 凭据后刷新额度。"}
+                    </p>
+                  ) : ui.slug === "freecode" ? (
+                    <>
+                      <div className={styles.statRow}>
+                        <span>今日已用额度</span>
+                        <strong>
+                          {quotaUsage.used_ratio != null ? `${Math.round(Number(quotaUsage.used_ratio) * 100)}%` : "—"}
+                        </strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>额度重置时间</span>
+                        <strong>{quotaUsage.resets_at ? fmtTime(Number(quotaUsage.resets_at)) : "—"}</strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>累计消息 / Token</span>
+                        <strong>
+                          {quotaUsage.messages != null ? fmtNum(quotaUsage.messages) : "—"} /{" "}
+                          {quotaUsage.tokens != null ? fmtNum(quotaUsage.tokens) : "—"}
+                        </strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>云项目每日时长</span>
+                        <strong>
+                          {quotaUsage.cloud_used_ms != null
+                            ? `${Math.round(Number(quotaUsage.cloud_used_ms) / 60000)} 分钟`
+                            : "—"}
+                          {quotaUsage.cloud_limit_ms != null
+                            ? ` / ${Math.round(Number(quotaUsage.cloud_limit_ms) / 60000)} 分钟`
+                            : ""}
+                        </strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>存储占用</span>
+                        <strong>
+                          {quotaAccount.storageFill != null
+                            ? `${Math.round(Number(quotaAccount.storageFill) * 100)}%`
+                            : "—"}
+                        </strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>会话到期</span>
+                        <strong>
+                          {quotaAccount.sessionExpiresAt ? fmtTime(Number(quotaAccount.sessionExpiresAt)) : "—"}
+                        </strong>
+                      </div>
+                      <div className={styles.statRow}>
+                        <span>最近刷新</span>
+                        <strong>{fmtTime(Number(quotaAccount.lastCheckedAt ?? 0))}</strong>
+                      </div>
+                      <div className={styles.toolbar} style={{ marginTop: 10, marginBottom: 0 }}>
+                        <button
+                          type="button"
+                          className="c2a-btn"
+                          disabled={busy === "refresh-quota"}
+                          onClick={() =>
+                            void run("refresh-quota", async () => {
+                              await api.refreshAccount(quotaAccount.id)
+                              return "额度与模型已刷新"
+                            })
+                          }
+                        >
+                          {busy === "refresh-quota" ? "刷新中…" : "刷新额度"}
+                        </button>
+                      </div>
+                      <p className={styles.hint}>
+                        Freecode 没有签到活动；额度来自 /api/workspace/usage?view=today 与
+                        cloud-time，存储占用超过阈值会自动清理 API 自有云项目。
+                      </p>
+                    </>
                   ) : (
                     <>
                       <div className={styles.statRow}>
@@ -964,17 +1127,212 @@ export function ParallelPanel({ channel }: { channel: string }) {
                   ) : null}
                   {ui.settings.includes("keepaliveRefreshSec") ? (
                     <label className={styles.field}>
-                      保活间隔（秒，120–7200）
+                      保活间隔（秒，120–{ui.slug === "freecode" ? 86400 : 7200}）
                       <input
                         type="number"
                         min={120}
-                        max={7200}
+                        max={ui.slug === "freecode" ? 86400 : 7200}
                         value={
-                          Number.isFinite(Number(form.keepaliveRefreshSec)) ? Number(form.keepaliveRefreshSec) : 1800
+                          Number.isFinite(Number(form.keepaliveRefreshSec))
+                            ? Number(form.keepaliveRefreshSec)
+                            : ui.slug === "freecode"
+                              ? 21600
+                              : 1800
                         }
                         onChange={(event) => patchDraft({ keepaliveRefreshSec: Number(event.target.value) })}
                       />
                     </label>
+                  ) : null}
+                  {ui.settings.includes("capyToolsMode") ? (
+                    <>
+                      <label className={styles.field}>
+                        Capy 工具桥接模式
+                        <select
+                          value={String(form.toolsMode ?? "envelope")}
+                          onChange={(event) => patchDraft({ toolsMode: event.target.value })}
+                        >
+                          <option value="envelope">envelope（提示词级 JSON envelope，默认）</option>
+                          <option value="native">native（原生 tool_use，推荐用于客户端工具调用）</option>
+                        </select>
+                      </label>
+                    </>
+                  ) : null}
+                  {ui.settings.includes("capyRealtimeEnabled") ? (
+                    <label className={styles.switchRow}>
+                      <input
+                        type="checkbox"
+                        checked={form.realtimeEnabled !== false}
+                        onChange={(event) => patchDraft({ realtimeEnabled: event.target.checked })}
+                      />
+                      realtime 早期流式（WebSocket 实时增量；失败自动回退公开 SSE / 轮询，默认开启）
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("capyAllowBash") ? (
+                    <label className={styles.switchRow}>
+                      <input
+                        type="checkbox"
+                        checked={form.allowBash === true}
+                        onChange={(event) => patchDraft({ allowBash: event.target.checked })}
+                      />
+                      允许 Capy agent 通过设备隧道在本机执行 bash（本地工具；默认关闭，仅可信环境开启）
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("capyBashTimeoutSeconds") ? (
+                    <label className={styles.field}>
+                      bash 单条命令超时（秒，1–600）
+                      <input
+                        type="number"
+                        min={1}
+                        max={600}
+                        value={Number.isFinite(Number(form.bashTimeoutSeconds)) ? Number(form.bashTimeoutSeconds) : 120}
+                        onChange={(event) => patchDraft({ bashTimeoutSeconds: Number(event.target.value) })}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("capyTurnBehavior") ? (
+                    <>
+                      <label className={styles.field}>
+                        暖会话续轮发送通道（send_via）
+                        <select
+                          value={String(form.sendVia ?? "app")}
+                          onChange={(event) => patchDraft({ sendVia: event.target.value })}
+                        >
+                          <option value="app">app（业务 API 发送，默认）</option>
+                          <option value="auto">auto（优先公开 API，被拒时回退 app）</option>
+                          <option value="public">public（仅公开 API）</option>
+                        </select>
+                      </label>
+                      <label className={styles.field}>
+                        system 提示词变化处理（system_change_action）
+                        <select
+                          value={String(form.systemChangeAction ?? "rebuild")}
+                          onChange={(event) => patchDraft({ systemChangeAction: event.target.value })}
+                        >
+                          <option value="rebuild">rebuild（新开 jam，默认）</option>
+                          <option value="append">append（把新 system 追加到旧 jam）</option>
+                          <option value="ignore">ignore（沿用旧 jam 忽略变化）</option>
+                        </select>
+                      </label>
+                    </>
+                  ) : null}
+                  {ui.settings.includes("capyStall") ? (
+                    <>
+                      <label className={styles.field}>
+                        首 token / 失速超时（秒，5–600）
+                        <input
+                          type="number"
+                          min={5}
+                          max={600}
+                          value={
+                            Number.isFinite(Number(form.firstTokenTimeoutSeconds))
+                              ? Number(form.firstTokenTimeoutSeconds)
+                              : 45
+                          }
+                          onChange={(event) => patchDraft({ firstTokenTimeoutSeconds: Number(event.target.value) })}
+                        />
+                      </label>
+                      <label className={styles.field}>
+                        连续无新事件轮询上限（3–500）
+                        <input
+                          type="number"
+                          min={3}
+                          max={500}
+                          value={Number.isFinite(Number(form.pollStallLimit)) ? Number(form.pollStallLimit) : 24}
+                          onChange={(event) => patchDraft({ pollStallLimit: Number(event.target.value) })}
+                        />
+                      </label>
+                    </>
+                  ) : null}
+                  {ui.settings.includes("capyCompact") ? (
+                    <>
+                      <label className={styles.field}>
+                        compact 告警阈值（token，0 关闭）
+                        <input
+                          type="number"
+                          min={0}
+                          value={
+                            Number.isFinite(Number(form.compactWarnTokens)) ? Number(form.compactWarnTokens) : 300000
+                          }
+                          onChange={(event) => patchDraft({ compactWarnTokens: Number(event.target.value) })}
+                        />
+                      </label>
+                      <label className={styles.field}>
+                        compact 自动轮转阈值（token，0 关闭）
+                        <input
+                          type="number"
+                          min={0}
+                          value={
+                            Number.isFinite(Number(form.compactRotateTokens)) ? Number(form.compactRotateTokens) : 0
+                          }
+                          onChange={(event) => patchDraft({ compactRotateTokens: Number(event.target.value) })}
+                        />
+                      </label>
+                    </>
+                  ) : null}
+                  {ui.settings.includes("capyPrewarm") ? (
+                    <>
+                      <label className={styles.field}>
+                        预热空白 jam 数量（0–32，0 关闭）
+                        <input
+                          type="number"
+                          min={0}
+                          max={32}
+                          value={Number.isFinite(Number(form.prewarmJams)) ? Number(form.prewarmJams) : 0}
+                          onChange={(event) => patchDraft({ prewarmJams: Number(event.target.value) })}
+                        />
+                      </label>
+                      <label className={styles.field}>
+                        预热模型（留空使用请求模型）
+                        <input
+                          type="text"
+                          value={String(form.prewarmModel ?? "")}
+                          placeholder="例如 deepseek/deepseek-v4.1-flash-ads"
+                          onChange={(event) => patchDraft({ prewarmModel: event.target.value })}
+                        />
+                      </label>
+                    </>
+                  ) : null}
+                  {ui.settings.includes("capySession") ? (
+                    <>
+                      <label className={styles.switchRow}>
+                        <input
+                          type="checkbox"
+                          checked={form.sessionPersistEnabled !== false}
+                          onChange={(event) => patchDraft({ sessionPersistEnabled: event.target.checked })}
+                        />
+                        暖会话持久化到 sessions.json（重启后仍可复用 jam，默认开启）
+                      </label>
+                      <label className={styles.field}>
+                        同一轮最大账号切换次数（max_rotate，1–20）
+                        <input
+                          type="number"
+                          min={1}
+                          max={20}
+                          value={Number.isFinite(Number(form.maxRotate)) ? Number(form.maxRotate) : 3}
+                          onChange={(event) => patchDraft({ maxRotate: Number(event.target.value) })}
+                        />
+                      </label>
+                      <label className={styles.field}>
+                        terminalOnly 模型前缀（逗号分隔；仅流式下发终态 message_user）
+                        <input
+                          type="text"
+                          value={
+                            Array.isArray(form.terminalOnlyModels)
+                              ? form.terminalOnlyModels.join(", ")
+                              : String(form.terminalOnlyModels ?? "deepseek/")
+                          }
+                          placeholder="deepseek/"
+                          onChange={(event) =>
+                            patchDraft({
+                              terminalOnlyModels: event.target.value
+                                .split(/[,\n]/)
+                                .map((item) => item.trim())
+                                .filter((item) => item !== ""),
+                            })
+                          }
+                        />
+                      </label>
+                    </>
                   ) : null}
                   {ui.settings.includes("dshIdentityRewrite") ? (
                     <label className={styles.switchRow}>
@@ -1026,8 +1384,8 @@ export function ParallelPanel({ channel }: { channel: string }) {
                   {ui.sessionBinding === true ? (
                     <>
                       <p className={styles.hint}>
-                        会话-账号强制绑定：每个会话首次请求时按轮换/指定规则分配账号并写入绑定表，后续同一会话固定使用该账号；若同一会话尝试使用其它账号（含绑定账号不可用），立即返回 409
-                        且不会向上游发送任何消息。新会话仍按轮换顺序分配到下一个账号。
+                        会话-账号强制绑定：每个会话首次请求时按轮换/指定规则分配账号并写入绑定表，后续同一会话固定使用该账号；若同一会话尝试使用其它账号（含绑定账号不可用），立即返回
+                        409 且不会向上游发送任何消息。新会话仍按轮换顺序分配到下一个账号。
                       </p>
                       <div className={styles.toolbar} style={{ marginBottom: 0 }}>
                         <button
@@ -1119,6 +1477,156 @@ export function ParallelPanel({ channel }: { channel: string }) {
                         onChange={(event) => {
                           setConnectionTest(null)
                           patchDraft({ apiKey: event.target.value })
+                        }}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("longPromptMode") ? (
+                    <label className={styles.field}>
+                      长文本模式（超过 16,000 字符时）
+                      <select
+                        value={String(form.longPromptMode ?? "chunk")}
+                        onChange={(event) => patchDraft({ longPromptMode: event.target.value })}
+                      >
+                        <option value="chunk">chunk（按段落分片投喂，默认）</option>
+                        <option value="truncate">truncate（保留头 55% + 尾 45%）</option>
+                        <option value="reject">reject（直接返回 400）</option>
+                      </select>
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("generationTimeoutSeconds") ? (
+                    <label className={styles.field}>
+                      单次生成超时（秒，60–1200）
+                      <input
+                        type="number"
+                        min={60}
+                        max={1200}
+                        value={
+                          Number.isFinite(Number(form.generationTimeoutSeconds))
+                            ? Number(form.generationTimeoutSeconds)
+                            : 420
+                        }
+                        onChange={(event) => patchDraft({ generationTimeoutSeconds: Number(event.target.value) })}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("maxPromptChars") ? (
+                    <label className={styles.field}>
+                      单分片字符上限（1000–16000；同时作为长文本分片阈值）
+                      <input
+                        type="number"
+                        min={1000}
+                        max={16000}
+                        value={Number.isFinite(Number(form.maxPromptChars)) ? Number(form.maxPromptChars) : 15500}
+                        onChange={(event) => patchDraft({ maxPromptChars: Number(event.target.value) })}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("maxPromptChunks") ? (
+                    <label className={styles.field}>
+                      最大分片数（1–48）
+                      <input
+                        type="number"
+                        min={1}
+                        max={48}
+                        value={Number.isFinite(Number(form.maxPromptChunks)) ? Number(form.maxPromptChunks) : 24}
+                        onChange={(event) => patchDraft({ maxPromptChunks: Number(event.target.value) })}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("pluginsMode") ? (
+                    <label className={styles.field}>
+                      云端插件模式
+                      <select
+                        value={String(form.pluginsMode ?? "empty")}
+                        onChange={(event) => patchDraft({ pluginsMode: event.target.value })}
+                      >
+                        <option value="empty">empty（禁用插件，默认，与参考实现一致）</option>
+                        <option value="default">default（启用 chrome / debugging / react）</option>
+                      </select>
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("useScratchProject") ? (
+                    <label className={styles.switchRow}>
+                      <input
+                        type="checkbox"
+                        checked={form.useScratchProject !== false}
+                        onChange={(event) => patchDraft({ useScratchProject: event.target.checked })}
+                      />
+                      使用 scratch 临时项目（默认开启；上游拒绝时自动回退普通项目）
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("resetChatPerRequest") ? (
+                    <label className={styles.switchRow}>
+                      <input
+                        type="checkbox"
+                        checked={form.resetChatPerRequest !== false}
+                        onChange={(event) => patchDraft({ resetChatPerRequest: event.target.checked })}
+                      />
+                      每次请求新建子对话（默认开启，避免上下文串话与忙碌冲突）
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("autoCleanStoragePercent") ? (
+                    <label className={styles.field}>
+                      存储自动清理阈值（百分比，0=关闭，50–99 常用）
+                      <input
+                        type="number"
+                        min={0}
+                        max={99}
+                        value={
+                          Number.isFinite(Number(form.autoCleanStoragePercent))
+                            ? Number(form.autoCleanStoragePercent)
+                            : 90
+                        }
+                        onChange={(event) => patchDraft({ autoCleanStoragePercent: Number(event.target.value) })}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("maxAccountRetries") ? (
+                    <label className={styles.field}>
+                      失败切换账号次数（0–5）
+                      <input
+                        type="number"
+                        min={0}
+                        max={5}
+                        value={Number.isFinite(Number(form.maxAccountRetries)) ? Number(form.maxAccountRetries) : 2}
+                        onChange={(event) => patchDraft({ maxAccountRetries: Number(event.target.value) })}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("queueWaitSeconds") ? (
+                    <label className={styles.field}>
+                      单账号排队等待超时（秒，10–600）
+                      <input
+                        type="number"
+                        min={10}
+                        max={600}
+                        value={Number.isFinite(Number(form.queueWaitSeconds)) ? Number(form.queueWaitSeconds) : 120}
+                        onChange={(event) => patchDraft({ queueWaitSeconds: Number(event.target.value) })}
+                      />
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("serializePerAccount") ? (
+                    <label className={styles.switchRow}>
+                      <input
+                        type="checkbox"
+                        checked={form.serializePerAccount !== false}
+                        onChange={(event) => patchDraft({ serializePerAccount: event.target.checked })}
+                      />
+                      同账号请求串行排队（默认开启）
+                    </label>
+                  ) : null}
+                  {ui.settings.includes("modelAliases") ? (
+                    <label className={styles.field}>
+                      模型别名（每行一条 `别名=上游模型`，`*=free` 作为未知模型兜底）
+                      <textarea
+                        rows={4}
+                        value={aliasText}
+                        placeholder={"gpt-6.1-sol=free\n*=free"}
+                        onChange={(event) => {
+                          const value = event.target.value
+                          setAliasText(value)
+                          patchDraft({ modelAliases: textToAliases(value) })
                         }}
                       />
                     </label>

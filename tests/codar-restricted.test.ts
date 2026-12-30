@@ -60,7 +60,9 @@ function seedCatalog(dir: string): void {
   )
 }
 
-const restrictedBody = { detail: { code: "account_restricted", message: "API access is restricted. Please contact support." } }
+const restrictedBody = {
+  detail: { code: "account_restricted", message: "API access is restricted. Please contact support." },
+}
 
 test("Codar 受限信封识别：顶层/detail/error/response.error 的 code 与 type", () => {
   assert.match(restrictionReason(restrictedBody), /restricted/)

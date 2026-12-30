@@ -181,7 +181,8 @@ export function ParallelCookieModal({ open, channel, account, onClose, onDone }:
           </div>
           <p className={styles.hint}>
             浏览器登录会自动抓取该账号在 meoo.com 的完整网页 Cookie（含 HttpOnly），只更新登录态，不新建账号、项目或
-            Key；登录即到账每日登录积分（如 500 积分），保存后自动尝试签到。Cookie 属于其他账号或已失效时不会覆盖现有登录态。
+            Key；登录即到账每日登录积分（如 500 积分），保存后自动尝试签到。Cookie
+            属于其他账号或已失效时不会覆盖现有登录态。
           </p>
 
           {error !== "" && <div className={styles.errorBar}>{error}</div>}
@@ -202,12 +203,7 @@ export function ParallelCookieModal({ open, channel, account, onClose, onDone }:
           </div>
 
           <div className={styles.toolbar}>
-            <button
-              type="button"
-              className="c2a-btn"
-              disabled={busy === "browser"}
-              onClick={() => void startBrowser()}
-            >
+            <button type="button" className="c2a-btn" disabled={busy === "browser"} onClick={() => void startBrowser()}>
               {busy === "browser" ? "启动浏览器中…" : waiting ? "重新打开浏览器登录" : "浏览器登录（自动抓取 Cookie）"}
             </button>
             {waiting ? (
@@ -233,12 +229,7 @@ export function ParallelCookieModal({ open, channel, account, onClose, onDone }:
             />
           </label>
           <div className={styles.toolbar} style={{ marginBottom: 0 }}>
-            <button
-              type="button"
-              className="c2a-btn"
-              disabled={busy === "save"}
-              onClick={() => void saveManual()}
-            >
+            <button type="button" className="c2a-btn" disabled={busy === "save"} onClick={() => void saveManual()}>
               {busy === "save" ? "验证中…" : "验证并保存"}
             </button>
             <button type="button" className="c2a-btn c2a-btn--ghost" onClick={close}>

@@ -44,7 +44,11 @@ export async function fetchAtomCodeVersion({
   url = ATOMCODE_CARGO_URL,
   timeoutMs = VERSION_TIMEOUT_MS,
 }: { url?: string; timeoutMs?: number } = {}): Promise<string> {
-  const res = await fetchWithTimeout(url, { method: "GET", redirect: "error", headers: { accept: "text/plain" } }, timeoutMs)
+  const res = await fetchWithTimeout(
+    url,
+    { method: "GET", redirect: "error", headers: { accept: "text/plain" } },
+    timeoutMs,
+  )
   if (!res.ok) throw new Error(`AtomCode manifest returned ${res.status}`)
   const text = await readCappedResponseText(res, { maxBytes: MAX_MANIFEST_BYTES, label: "AtomCode manifest" })
   const version = extractVersionFromManifest(text)

@@ -93,7 +93,9 @@ export function ParallelModels({ channel, models, endpoint, busy, onRefresh, onT
             </div>
           </div>
           <p className={styles.hint}>
-            走 <code>/v1/chat/completions</code> 与 <code>/v1/models</code>；API Key 与主网关共用同一把。
+            走 <code>/v1/chat/completions</code>、<code>/v1/messages</code>（Anthropic 兼容）、
+            <code>/v1/responses</code>（OpenAI Responses，渠道支持时）与 <code>/v1/models</code>；API Key
+            与主网关共用同一把。
           </p>
         </section>
 

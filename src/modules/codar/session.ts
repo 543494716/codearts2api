@@ -73,11 +73,10 @@ export async function fetchProfile(token: string): Promise<CodarProfile> {
 }
 
 /** 导入单条 JWT 令牌：格式校验 → 拉取身份 → 组装凭据。 */
-export async function importToken(
-  rawToken: string,
-  _note = "",
-): Promise<{ creds: CodarCreds; profile: CodarProfile }> {
-  const token = String(rawToken ?? "").trim().replace(/^Bearer\s+/i, "")
+export async function importToken(rawToken: string, _note = ""): Promise<{ creds: CodarCreds; profile: CodarProfile }> {
+  const token = String(rawToken ?? "")
+    .trim()
+    .replace(/^Bearer\s+/i, "")
   if (!TOKEN_PATTERN.test(token)) throw new CodarError(0, "令牌格式无效：应为 JWT（eyJ…）")
   const profile = await fetchProfile(token).catch((error) => {
     throw new CodarError(error instanceof CodarError ? error.status : 0, safeMessage(error, token))

@@ -50,7 +50,11 @@ interface Call {
   body: any
 }
 
-type Handler = (req: IncomingMessage, body: any, call: Call) => { status?: number; json?: any; text?: string; sse?: string[] }
+type Handler = (
+  req: IncomingMessage,
+  body: any,
+  call: Call,
+) => { status?: number; json?: any; text?: string; sse?: string[] }
 
 async function fakeUpstream(handler: Handler): Promise<{ base: string; calls: Call[]; close: () => Promise<void> }> {
   const calls: Call[] = []
@@ -168,7 +172,10 @@ test("Meoo 账号：Cookie 开通个人 AK → 项目 → 云服务 → 项目 A
     }
 
     // 个人 AK 401 且无 Cookie → 明确凭据失效；超时不误判
-    const unauthorized = await fakeUpstream(() => ({ status: 401, json: { success: false, error: { message: "invalid" } } }))
+    const unauthorized = await fakeUpstream(() => ({
+      status: 401,
+      json: { success: false, error: { message: "invalid" } },
+    }))
     try {
       await assert.rejects(identifyWithPersonalAK({ apiBase: unauthorized.base }, "bad-key"), MeooCredentialError)
       await assert.rejects(
@@ -192,8 +199,16 @@ test("Meoo 账号：额度不足时只读查找可复用项目，不新建", asy
           success: true,
           data: {
             list: [
-              { url_id: "other", creator_user_id: "u9", custom_conf: { service_access: { enabled: true, ak_status: "active" } } },
-              { url_id: "proj-2", creator_user_id: "u1", custom_conf: { service_access: { enabled: true, ak_status: "active" } } },
+              {
+                url_id: "other",
+                creator_user_id: "u9",
+                custom_conf: { service_access: { enabled: true, ak_status: "active" } },
+              },
+              {
+                url_id: "proj-2",
+                creator_user_id: "u1",
+                custom_conf: { service_access: { enabled: true, ak_status: "active" } },
+              },
             ],
           },
         },
@@ -300,9 +315,13 @@ test("Meoo 模型目录：内置与上游并集、别名解析、隐藏过滤与
   assert.equal(first.stale, false)
   assert.ok(first.data.some((entry) => entry.id === "new-model"))
 
-  await cache.refresh(["ak-1"], async () => {
-    throw new Error("网络中断")
-  }, true)
+  await cache.refresh(
+    ["ak-1"],
+    async () => {
+      throw new Error("网络中断")
+    },
+    true,
+  )
   const afterFail = cache.current()
   assert.equal(afterFail.source, "upstream")
   assert.ok(afterFail.data.some((entry) => entry.id === "new-model"))
@@ -311,7 +330,13 @@ test("Meoo 模型目录：内置与上游并集、别名解析、隐藏过滤与
 
 test("Meoo 对话整形：别名、max_completion_tokens 迁移、n=1 与流式用量", () => {
   const shaped = shapeChatRequest({
-    body: { model: "x", messages: [], max_completion_tokens: 512, stream: false, stream_options: { include_usage: true } },
+    body: {
+      model: "x",
+      messages: [],
+      max_completion_tokens: 512,
+      stream: false,
+      stream_options: { include_usage: true },
+    },
     resolvedModel: "deepseek-v4.1-flash-1017",
     defaultMaxTokens: 0,
   })
@@ -321,7 +346,11 @@ test("Meoo 对话整形：别名、max_completion_tokens 迁移、n=1 与流式�
   assert.equal("stream_options" in shaped, false)
   assert.equal(shaped.n, 1)
 
-  const defaulted = shapeChatRequest({ body: { model: "x", messages: [], max_tokens: 10 }, resolvedModel: "m", defaultMaxTokens: 4096 })
+  const defaulted = shapeChatRequest({
+    body: { model: "x", messages: [], max_tokens: 10 },
+    resolvedModel: "m",
+    defaultMaxTokens: 4096,
+  })
   assert.equal(defaulted.max_tokens, 10)
   const filled = shapeChatRequest({ body: { model: "x", messages: [] }, resolvedModel: "m", defaultMaxTokens: 4096 })
   assert.equal(filled.max_tokens, 4096)
@@ -342,10 +371,20 @@ test("Meoo 渠道：账号导入去重、签到幂等、备份导入导出与设
       return { json: { success: true, data: { sessionId: "sess-1" } } }
     }
     if (path === "/api/v1/cli/auth/session/sess-1") {
-      return { json: { success: true, data: { status: "approved", userId: "u1", username: "alice", apiKey: "meoo_ak_personal_12345678" } } }
+      return {
+        json: {
+          success: true,
+          data: { status: "approved", userId: "u1", username: "alice", apiKey: "meoo_ak_personal_12345678" },
+        },
+      }
     }
     if (path === "/api/mc/entitlement/init") {
-      return { json: { success: true, data: { initialized: true, dailyLoginGranted: true, dailyLoginGrantAmount: 100, dailyLoginBalanceAfter: 300 } } }
+      return {
+        json: {
+          success: true,
+          data: { initialized: true, dailyLoginGranted: true, dailyLoginGrantAmount: 100, dailyLoginBalanceAfter: 300 },
+        },
+      }
     }
     return defaultOnboard(req, body, call)
   })
@@ -447,7 +486,9 @@ test("Meoo 渠道：对话失败切换与冷却（401 标记项目 AK 失效后�
       }
     }
     if (path === "/api/v1/user/me") {
-      return { json: { success: true, data: { user_id: call.headers["x-user"] ?? "u1", username: "alice", name: "Alice" } } }
+      return {
+        json: { success: true, data: { user_id: call.headers["x-user"] ?? "u1", username: "alice", name: "Alice" } },
+      }
     }
     return defaultOnboard(req, body, call)
   })
@@ -490,7 +531,11 @@ test("Meoo 渠道：对话失败切换与冷却（401 标记项目 AK 失效后�
       "replace",
     )
     const res = fakeRes()
-    await channel.handleChat(res as any, { model: "meoo/deepseek-flash", messages: [{ role: "user", content: "hi" }] }, "meoo/deepseek-flash")
+    await channel.handleChat(
+      res as any,
+      { model: "meoo/deepseek-flash", messages: [{ role: "user", content: "hi" }] },
+      "meoo/deepseek-flash",
+    )
     assert.equal(res.status, 200)
     const payload = JSON.parse(res.body)
     assert.equal(payload.model, "deepseek-flash")
@@ -528,13 +573,26 @@ test("Meoo 渠道：流式 usage 帧过滤与错误脱敏", async () => {
         format: "meoo/accounts",
         version: 1,
         accounts: [
-          { id: "a1", name: "A", enabled: true, cookie: "c", personalAK: "meoo_ak_p_a", projectAK: "meoo_project_a", projectId: "p1", userId: "u1" },
+          {
+            id: "a1",
+            name: "A",
+            enabled: true,
+            cookie: "c",
+            personalAK: "meoo_ak_p_a",
+            projectAK: "meoo_project_a",
+            projectId: "p1",
+            userId: "u1",
+          },
         ],
       },
       "replace",
     )
     const res = fakeRes()
-    await channel.handleChat(res as any, { model: "meoo/deepseek-flash", messages: [], stream: true }, "meoo/deepseek-flash")
+    await channel.handleChat(
+      res as any,
+      { model: "meoo/deepseek-flash", messages: [], stream: true },
+      "meoo/deepseek-flash",
+    )
     assert.equal(res.status, 200)
     assert.ok(res.body.includes("[DONE]"))
     assert.equal(res.body.includes("usage"), false)

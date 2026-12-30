@@ -55,10 +55,13 @@ export function createGatewayController({
   async function locallyAuthorized(request: any): Promise<boolean> {
     const header = String(request.headers?.authorization ?? "")
     const match = /^Bearer\s+(.+)$/i.exec(header.trim())
-    if (!match) return false
+    // Anthropic 客户端用 x-api-key 传 Key（/v1/messages）；没有 Bearer 时回退到它。
+    const apiKey = !match ? String(request.headers?.["x-api-key"] ?? "").trim() : ""
+    const presented = match ? match[1].trim() : apiKey
+    if (presented === "") return false
     const key = await readGatewayKey()
     if (!key) return false
-    return safeEqual(match[1].trim(), key)
+    return safeEqual(presented, key)
   }
 
   /** `/v1/models` 统一出口：先过调用方白名单，再发。 */
@@ -107,7 +110,11 @@ export function createGatewayController({
     // 鉴权已完成（callerGate.inspect），这里只做请求体解析与分流。
     /** 已读进内存的请求体：分流未命中时必须复用它转发，不能再把已消费的流交给 fetch。 */
     let bufferedBody: Buffer | undefined
-    if ((astudio2 || lingxi || kuku || dumate || extraChannels.length > 0) && url.pathname === "/v1/chat/completions") {
+    const isMessages = url.pathname === "/v1/messages"
+    const isCountTokens = url.pathname === "/v1/messages/count_tokens"
+    const isResponses = url.pathname === "/v1/responses"
+    const localChatPath = url.pathname === "/v1/chat/completions" || isMessages || isCountTokens || isResponses
+    if ((astudio2 || lingxi || kuku || dumate || extraChannels.length > 0) && localChatPath) {
       let bodyBuf = gateBody
       if (bodyBuf === undefined && hasBody) {
         const chunks: any[] = []
@@ -123,7 +130,8 @@ export function createGatewayController({
           /* 交给下游按原样处理 */
         }
         // 所有平行渠道：agent 未指定思考程度时默认 high，已指定则尊重 agent 设置。
-        if (parsed && typeof parsed.model === "string") {
+        // Anthropic / Responses 请求的思考强度由各自协议字段决定，不注入默认值。
+        if (!isMessages && !isCountTokens && !isResponses && parsed && typeof parsed.model === "string") {
           applyDefaultReasoningEffort(parsed)
         }
         if (parsed && typeof parsed.model === "string" && parsed.model.startsWith("astudio2/")) {
@@ -168,21 +176,68 @@ export function createGatewayController({
           await dumate.handleChat(response, parsed, parsed.model, request.aborted ? AbortSignal.abort() : undefined)
           return
         }
-        for (const channel of extraChannels) {
-          if (!parsed || typeof parsed.model !== "string" || !parsed.model.startsWith(`${channel.prefix}/`)) continue
-          // 同样不走上游网关：Bearer Key 只能在这里核。
-          if (!gateEntry && !(await locallyAuthorized(request))) {
-            sendAdminJson(response, 401, INVALID_KEY_BODY)
+        if (isResponses) {
+          for (const channel of extraChannels) {
+            if (!parsed || typeof parsed.model !== "string" || !parsed.model.startsWith(`${channel.prefix}/`)) continue
+            if (typeof channel.handleResponses !== "function") continue
+            if (!gateEntry && !(await locallyAuthorized(request))) {
+              sendAdminJson(response, 401, INVALID_KEY_BODY)
+              return
+            }
+            await channel.handleResponses(
+              response,
+              parsed,
+              parsed.model,
+              request.aborted ? AbortSignal.abort() : undefined,
+              request.headers,
+            )
             return
           }
-          await channel.handleChat(
-            response,
-            parsed,
-            parsed.model,
-            request.aborted ? AbortSignal.abort() : undefined,
-            request.headers,
-          )
-          return
+        } else if (isMessages || isCountTokens) {
+          for (const channel of extraChannels) {
+            if (!parsed || typeof parsed.model !== "string" || !parsed.model.startsWith(`${channel.prefix}/`)) continue
+            if (isCountTokens) {
+              if (typeof channel.handleTokenCount !== "function") continue
+              if (!gateEntry && !(await locallyAuthorized(request))) {
+                sendAdminJson(response, 401, INVALID_KEY_BODY)
+                return
+              }
+              const counted = await channel.handleTokenCount(parsed, parsed.model)
+              sendAdminJson(response, 200, counted)
+              return
+            }
+            if (typeof channel.handleMessages !== "function") continue
+            // 同样不走上游网关：Bearer Key / x-api-key 只能在这里核。
+            if (!gateEntry && !(await locallyAuthorized(request))) {
+              sendAdminJson(response, 401, INVALID_KEY_BODY)
+              return
+            }
+            await channel.handleMessages(
+              response,
+              parsed,
+              parsed.model,
+              request.aborted ? AbortSignal.abort() : undefined,
+              request.headers,
+            )
+            return
+          }
+        } else {
+          for (const channel of extraChannels) {
+            if (!parsed || typeof parsed.model !== "string" || !parsed.model.startsWith(`${channel.prefix}/`)) continue
+            // 同样不走上游网关：Bearer Key 只能在这里核。
+            if (!gateEntry && !(await locallyAuthorized(request))) {
+              sendAdminJson(response, 401, INVALID_KEY_BODY)
+              return
+            }
+            await channel.handleChat(
+              response,
+              parsed,
+              parsed.model,
+              request.aborted ? AbortSignal.abort() : undefined,
+              request.headers,
+            )
+            return
+          }
         }
       }
     }
@@ -190,6 +245,28 @@ export function createGatewayController({
     // /v1/models 归本站点自己应答：astudio2 渠道的模型列表只依赖 8080 自身，
     // 不能因为 8326 没起来就整份列表都 502。
     const isModelList = url.pathname === "/v1/models" && method === "GET"
+    const modelDetailID =
+      method === "GET" && url.pathname.startsWith("/v1/models/")
+        ? decodeURIComponent(url.pathname.slice("/v1/models/".length))
+        : ""
+    if (modelDetailID !== "") {
+      const ownModels = [
+        ...(astudio2 ? astudio2.listModels() : []),
+        ...(lingxi ? lingxi.listModels() : []),
+        ...(kuku ? kuku.listModels() : []),
+        ...(dumate ? dumate.listModels() : []),
+        ...extraChannels.flatMap((channel: any) => channel.listModels()),
+      ]
+      const found = ownModels.find((item: any) => item && item.id === modelDetailID)
+      if (found !== undefined) {
+        if (!gateEntry && !(await locallyAuthorized(request))) {
+          sendAdminJson(response, 401, INVALID_KEY_BODY)
+          return
+        }
+        sendModelList(response, { object: "model", ...found }, gateEntry)
+        return
+      }
+    }
 
     let upstream: any = null
     let fetchError: unknown = null

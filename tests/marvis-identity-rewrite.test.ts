@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "vite-plus/test"
 
-import { MARVIS_BLOCKED_IDENTITY_REWRITES, rewriteMarvisBlockedIdentities } from "../node_modules/dsh-providers-hub/lib/marvis-identity.js"
+import {
+  MARVIS_BLOCKED_IDENTITY_REWRITES,
+  rewriteMarvisBlockedIdentities,
+} from "../node_modules/dsh-providers-hub/lib/marvis-identity.js"
 
 test("marvis 身份句：CodeBuddy 的 system 首句被改写为当前放行措辞", () => {
   const cb = "You are an AI coding assistant, powered by marvis/deepseek-v4.1-flash-official model."

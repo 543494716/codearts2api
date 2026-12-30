@@ -221,11 +221,17 @@ test("AtomCode 套餐：档位识别与是否需要领取", () => {
   assert.equal(planNeedsClaim({ codingplan_free: { plan_name: "Pro", remaining_days: 0 } }, now), true)
   assert.equal(planNeedsClaim({ codingplan_free: { plan_name: "Pro", remaining_days: 5 } }, now), false)
   assert.equal(
-    planNeedsClaim({ codingplan_free: { plan_name: "Pro", remaining_days: 5, expires_at: "2026-12-23T23:00:00Z" } }, now),
+    planNeedsClaim(
+      { codingplan_free: { plan_name: "Pro", remaining_days: 5, expires_at: "2026-12-23T23:00:00Z" } },
+      now,
+    ),
     true,
   )
   assert.equal(
-    planNeedsClaim({ codingplan_free: { plan_name: "Pro", remaining_days: 1, expires_at: "2026-12-24T12:00:00Z" } }, now),
+    planNeedsClaim(
+      { codingplan_free: { plan_name: "Pro", remaining_days: 1, expires_at: "2026-12-24T12:00:00Z" } },
+      now,
+    ),
     false,
   )
 })

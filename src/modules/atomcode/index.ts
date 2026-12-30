@@ -327,7 +327,9 @@ export async function createAtomCode(options: AtomCodeOptions): Promise<Parallel
             console.warn(`[atomcode] 账号 ${accountLabel(account)} 自动领取套餐未成功：${claimed.message}`)
           }
         } catch (error) {
-          console.warn(`[atomcode] 账号 ${accountLabel(account)} 自动领取套餐异常：${safeMessage(error, creds.accessToken, creds.refreshToken)}`)
+          console.warn(
+            `[atomcode] 账号 ${accountLabel(account)} 自动领取套餐异常：${safeMessage(error, creds.accessToken, creds.refreshToken)}`,
+          )
         }
       }
     }
@@ -870,7 +872,13 @@ export async function createAtomCode(options: AtomCodeOptions): Promise<Parallel
           return {
             ok: true,
             balance: { remaining: quota.remaining, total: quota.total },
-            usage: { plan: quota.plan, planType: quota.planType, until: quota.until, windows: quota.windows, at: quota.at },
+            usage: {
+              plan: quota.plan,
+              planType: quota.planType,
+              until: quota.until,
+              windows: quota.windows,
+              at: quota.at,
+            },
             account: accountView(account),
             accounts: store.state.accounts.map(accountView),
           }

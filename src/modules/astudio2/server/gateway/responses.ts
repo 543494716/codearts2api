@@ -254,7 +254,12 @@ export function responsesJsonToChat(payload: unknown, model: string, fallbackId 
       ]
       for (const part of parts) {
         if (!isRecord(part)) continue
-        const text = typeof part["text"] === "string" ? part["text"] : typeof part["text"] === "object" && isRecord(part["text"]) ? str(part["text"]["value"]) : ""
+        const text =
+          typeof part["text"] === "string"
+            ? part["text"]
+            : typeof part["text"] === "object" && isRecord(part["text"])
+              ? str(part["text"]["value"])
+              : ""
         if (text !== "") reasoningContent += text
       }
     } else if (item["type"] === "function_call") {
@@ -265,8 +270,7 @@ export function responsesJsonToChat(payload: unknown, model: string, fallbackId 
       })
     }
   }
-  const finishReason =
-    toolCalls.length > 0 ? "tool_calls" : data["status"] === "incomplete" ? "length" : "stop"
+  const finishReason = toolCalls.length > 0 ? "tool_calls" : data["status"] === "incomplete" ? "length" : "stop"
   const message: JsonRecord = { role: "assistant", content }
   if (reasoningContent !== "") message["reasoning_content"] = reasoningContent
   if (toolCalls.length > 0) message["tool_calls"] = toolCalls
@@ -342,10 +346,10 @@ export class ResponsesChatTranslator {
     if (event === "error" || eventType === "error" || event === "response.failed") {
       this.finished = true
       const responseRecord = isRecord(parsed["response"]) ? parsed["response"] : undefined
-      const error =
-        (isRecord(parsed["error"]) ? parsed["error"] : undefined) ??
-        (responseRecord !== undefined && isRecord(responseRecord["error"]) ? responseRecord["error"] : undefined) ??
-        { message: str(parsed["message"]) || "upstream response failed" }
+      const error = (isRecord(parsed["error"]) ? parsed["error"] : undefined) ??
+        (responseRecord !== undefined && isRecord(responseRecord["error"]) ? responseRecord["error"] : undefined) ?? {
+          message: str(parsed["message"]) || "upstream response failed",
+        }
       return { payloads: [{ error }, "[DONE]"], done: true }
     }
 
@@ -421,8 +425,11 @@ export class ResponsesChatTranslator {
       const usageShape = usageShapeFromResponses(responseRecord["usage"])
       this.usage = usageShape
       const status = str(responseRecord["status"])
-      const finishReason =
-        this.sawToolCall ? "tool_calls" : event === "response.incomplete" || status === "incomplete" ? "length" : "stop"
+      const finishReason = this.sawToolCall
+        ? "tool_calls"
+        : event === "response.incomplete" || status === "incomplete"
+          ? "length"
+          : "stop"
       const usagePayload = this.meta.includeUsage ? responsesUsageToChat(responseRecord["usage"]) : undefined
       return { payloads: [this.chunk({}, finishReason, usagePayload), "[DONE]"], done: true }
     }

@@ -20,10 +20,7 @@ function specified(value: unknown): boolean {
  * 原地给请求体补默认 `reasoning_effort`（仅当 agent 未显式指定时）。
  * 返回同一个对象，便于在分流前直接改写已解析的 body。
  */
-export function applyDefaultReasoningEffort(
-  body: unknown,
-  effort: string = DEFAULT_REASONING_EFFORT,
-): void {
+export function applyDefaultReasoningEffort(body: unknown, effort: string = DEFAULT_REASONING_EFFORT): void {
   if (!isRecord(body)) return
   if (specified(body["reasoning_effort"])) return
   const reasoning = body["reasoning"]

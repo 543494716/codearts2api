@@ -16,7 +16,7 @@ test("isContextWindowExceededError 命中上游 5 类措辞", () => {
     "request too large for context window",
     "prompt is too long for this model",
     "input exceeds the model's context length",
-    'extError code context_length_exceeded',
+    "extError code context_length_exceeded",
   ]
   for (const detail of hits) assert.equal(isContextWindowExceededError(detail), true, detail)
 
@@ -44,7 +44,9 @@ test("contextWindowErrorBody 只在 400 且命中上下文超限措辞时归一"
 
 test("channelErrorBody 保留普通错误并升级上下文超限", () => {
   const normal = channelErrorBody(402, "Insufficient Balance", "upstream_error")
-  assert.deepEqual(normal, { error: { message: "Insufficient Balance", type: "upstream_error", code: "upstream_error" } })
+  assert.deepEqual(normal, {
+    error: { message: "Insufficient Balance", type: "upstream_error", code: "upstream_error" },
+  })
 
   const overflow = channelErrorBody(400, "input exceeds the model's context window", "upstream_error")
   assert.equal(overflow.error.code, CONTEXT_WINDOW_EXCEEDED_CODE)

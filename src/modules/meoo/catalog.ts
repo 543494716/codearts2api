@@ -7,13 +7,7 @@
  * - OpenAI `{ data: [{ id, ... }] }`
  */
 import { fetchWithTimeout } from "../parallel-kit/http.ts"
-import {
-  BUILTIN_MODELS,
-  DEFAULT_ALIASES,
-  DEFAULT_CONTEXT_WINDOW,
-  DEFAULT_MAX_TOKENS,
-  asRecord,
-} from "./protocol.ts"
+import { BUILTIN_MODELS, DEFAULT_ALIASES, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, asRecord } from "./protocol.ts"
 
 export const CATALOG_TTL_MS = 5 * 60_000
 export const CATALOG_FAILURE_BACKOFF_MS = 30_000
@@ -81,9 +75,7 @@ function entryFromUpstream(raw: any): CatalogEntry | null {
     positiveNumber(obj.max_context_tokens) ??
     positiveNumber(obj.contextWindow)
   const maxTokens =
-    positiveNumber(obj.max_tokens) ??
-    positiveNumber(obj.max_output_tokens) ??
-    positiveNumber(obj.maxTokens)
+    positiveNumber(obj.max_tokens) ?? positiveNumber(obj.max_output_tokens) ?? positiveNumber(obj.maxTokens)
   const caps = asRecord(obj.capabilities)
   return entryOf(id, {
     created: typeof obj.created === "number" && Number.isFinite(obj.created) ? Math.floor(obj.created) : 0,
@@ -127,7 +119,10 @@ export function parseUpstreamCatalog(payload: any): { entries: CatalogEntry[]; d
  * 与内置目录取并集：内置模型始终在前（保留默认能力），上游条目可覆盖内置字段，
  * 上游新增模型追加在后。
  */
-export function mergeCatalog(upstream: readonly CatalogEntry[], builtin: readonly CatalogEntry[] = builtinSnapshot().data): CatalogEntry[] {
+export function mergeCatalog(
+  upstream: readonly CatalogEntry[],
+  builtin: readonly CatalogEntry[] = builtinSnapshot().data,
+): CatalogEntry[] {
   const upstreamById = new Map(upstream.map((entry) => [entry.id, entry]))
   const out: CatalogEntry[] = []
   const seen = new Set<string>()
@@ -162,7 +157,12 @@ export async function fetchUpstreamModels(
   try {
     response = await fetchWithTimeout(
       `${aiBase.replace(/\/+$/, "")}/models`,
-      { method: "GET", headers: { authorization: `Bearer ${projectAK}`, accept: "application/json" }, signal, redirect: "error" },
+      {
+        method: "GET",
+        headers: { authorization: `Bearer ${projectAK}`, accept: "application/json" },
+        signal,
+        redirect: "error",
+      },
       CATALOG_TIMEOUT_MS,
     )
   } catch {

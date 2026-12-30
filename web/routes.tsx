@@ -18,6 +18,8 @@ const InkstonePage = lazy(() => import("./pages/inkstone/index"))
 const CodarPage = lazy(() => import("./pages/codar/index"))
 const AtomCodePage = lazy(() => import("./pages/atomcode/index"))
 const MeooPage = lazy(() => import("./pages/meoo/index"))
+const CapyPage = lazy(() => import("./pages/capy/index"))
+const FreecodePage = lazy(() => import("./pages/freecode/index"))
 const ScnetPage = lazy(() => import("./pages/scnet/index"))
 const PluginsPage = lazy(() => import("./pages/plugins/index"))
 
@@ -38,6 +40,8 @@ export const routes: RouteObject[] = [
   { path: "/codar", element: <CodarPage /> },
   { path: "/atomcode", element: <AtomCodePage /> },
   { path: "/meoo", element: <MeooPage /> },
+  { path: "/capy", element: <CapyPage /> },
+  { path: "/freecode", element: <FreecodePage /> },
   { path: "/plugins", element: <PluginsPage /> },
   { path: "/settings", element: <Navigate to="/channels?openSettings=network" replace /> },
   { path: "*", element: <Navigate to="/overview" replace /> },

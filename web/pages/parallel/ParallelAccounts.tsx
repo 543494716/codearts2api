@@ -75,6 +75,10 @@ export function formatBalance(account: ParallelAccount, channel: ParallelChannel
   }
   if (channel.balance === "usage") {
     const u = asObj(account.usage)
+    if (u.used_ratio !== undefined && u.used_ratio !== null) {
+      const ratio = Number(u.used_ratio)
+      return Number.isFinite(ratio) ? `已用 ${Math.round(ratio * 100)}%` : "—"
+    }
     const keys = ["current_credits", "credits", "remain", "remaining", "total_credits", "total"]
     for (const key of keys) {
       if (u[key] !== undefined && u[key] !== null) {
@@ -109,6 +113,15 @@ export function balanceTitle(account: ParallelAccount, channel: ParallelChannelU
   }
   if (channel.balance === "usage") {
     const u = asObj(account.usage)
+    if (u.used_ratio !== undefined && u.used_ratio !== null) {
+      return [
+        typeof u.resets_at === "number" && u.resets_at > 0 ? `重置 ${fmtTime(Number(u.resets_at))}` : "",
+        u.messages !== undefined ? `消息 ${fmtNum(u.messages)}` : "",
+        u.tokens !== undefined ? `Token ${fmtNum(u.tokens)}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    }
     return [
       u.five_hours !== undefined ? `5 小时 ${JSON.stringify(u.five_hours)}` : "",
       u.week !== undefined ? `7 天 ${JSON.stringify(u.week)}` : "",
@@ -297,6 +310,13 @@ export function ParallelAccounts(props: Props) {
                     <span className={restricted || error !== "" ? styles.badgeBad : styles.badgeOk}>
                       {restricted ? "受限" : error === "" ? "就绪" : "异常"}
                     </span>
+                    {typeof account.deviceId === "string" && account.deviceId !== "" ? (
+                      <div className={styles.hint}>
+                        {account.deviceOnline === true
+                          ? `设备在线：${String(account.deviceName || account.deviceId)}`
+                          : `设备离线：${String(account.deviceName || account.deviceId)}`}
+                      </div>
+                    ) : null}
                   </td>
                   <td className={styles.mono} title={balanceTitle(account, channel)}>
                     {formatBalance(account, channel)}

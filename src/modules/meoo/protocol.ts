@@ -155,13 +155,10 @@ export function parseBusinessError(payload: any): { code: string; message: strin
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null
   if (payload.success !== false) return null
   const err = payload.error && typeof payload.error === "object" ? payload.error : {}
-  const code = typeof err.errCode === "string" ? err.errCode : typeof payload.errCode === "string" ? payload.errCode : ""
+  const code =
+    typeof err.errCode === "string" ? err.errCode : typeof payload.errCode === "string" ? payload.errCode : ""
   const message =
-    typeof err.message === "string"
-      ? err.message
-      : typeof payload.message === "string"
-        ? payload.message
-        : ""
+    typeof err.message === "string" ? err.message : typeof payload.message === "string" ? payload.message : ""
   return { code, message }
 }
 

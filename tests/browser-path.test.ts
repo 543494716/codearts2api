@@ -70,7 +70,10 @@ test("不传 appPath 时 windowsBrowserCandidates 是纯字符串计算（含 36
   const idxEdge = candidates.indexOf(EDGE)
   assert.ok(idx360 >= 0, "应包含 360ChromeX 候选")
   assert.ok(idxEdge > idx360, "Edge 必须排在 360ChromeX 之后")
-  assert.ok(candidates.slice(idxEdge).every((item) => item.toLowerCase().endsWith("msedge.exe")), "Edge 之后不应再有其它浏览器")
+  assert.ok(
+    candidates.slice(idxEdge).every((item) => item.toLowerCase().endsWith("msedge.exe")),
+    "Edge 之后不应再有其它浏览器",
+  )
 })
 
 test("ensureBrowserPath 不覆盖用户显式设置的 ZCODE_CHROME_PATH", () => {

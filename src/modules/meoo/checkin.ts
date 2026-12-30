@@ -27,11 +27,7 @@ function toNumberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null
 }
 
-export async function runCheckin(
-  apiBase: string,
-  cookie: string,
-  timeoutMs: number,
-): Promise<CheckinOutcome> {
+export async function runCheckin(apiBase: string, cookie: string, timeoutMs: number): Promise<CheckinOutcome> {
   const failure = (error: string, credentialInvalid = false): CheckinOutcome => ({
     ok: false,
     alreadyGranted: false,
@@ -88,7 +84,10 @@ export async function runCheckin(
     alreadyGranted: skipReason === "ALREADY_GRANTED_TODAY",
     initialized: data.initialized === true,
     granted: data.dailyLoginGranted === true,
-    amount: typeof data.dailyLoginGrantAmount === "number" && Number.isFinite(data.dailyLoginGrantAmount) ? data.dailyLoginGrantAmount : 0,
+    amount:
+      typeof data.dailyLoginGrantAmount === "number" && Number.isFinite(data.dailyLoginGrantAmount)
+        ? data.dailyLoginGrantAmount
+        : 0,
     skipReason,
     balanceAfter: toNumberOrNull(data.dailyLoginBalanceAfter),
     error: "",

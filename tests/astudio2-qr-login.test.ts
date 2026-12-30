@@ -37,11 +37,7 @@ test("astudio2 扫码：parseWechatScan 兼容 uid/ssoUrl 两种形态", () => {
 })
 
 test("astudio2 扫码：pickModelKey 优先 current，其次 default，再取第一条", () => {
-  const rows = [
-    { api_key: "k-1" },
-    { api_key: "k-2", is_default: true },
-    { api_key: "k-3", is_current: true },
-  ]
+  const rows = [{ api_key: "k-1" }, { api_key: "k-2", is_default: true }, { api_key: "k-3", is_current: true }]
   assert.equal(pickModelKey(rows), "k-3")
   assert.equal(pickModelKey([{ api_key: "a" }, { api_key: "b", is_default: true }]), "b")
   assert.equal(pickModelKey([{ api_key: "a" }]), "a")
@@ -58,15 +54,16 @@ function makeLogin(script: {
   const fetchImpl = (async (input: string | URL | Request) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
     calls.push(url)
-    if (url.includes("scanlogin/qrcode")) return script.qr?.() ?? json({ code: 0, data: "https://mp.weixin.qq.com/qr.png" })
+    if (url.includes("scanlogin/qrcode"))
+      return script.qr?.() ?? json({ code: 0, data: "https://mp.weixin.qq.com/qr.png" })
     if (url.includes("scanlogin/uids")) {
-      return (
-        script.uids?.() ??
-        json({ code: 0, data: { infoList: [{ uid: "acc-1", ssoSessionId: "sso-1" }] } })
-      )
+      return script.uids?.() ?? json({ code: 0, data: { infoList: [{ uid: "acc-1", ssoSessionId: "sso-1" }] } })
     }
     if (url.startsWith("https://mp.weixin.qq.com/")) {
-      return script.image?.() ?? new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "image/png" } })
+      return (
+        script.image?.() ??
+        new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "image/png" } })
+      )
     }
     if (url.includes("/bot/models/configs")) {
       return script.configs?.() ?? json({ code: 0, data: [{ api_key: "model-key", is_current: true }] })

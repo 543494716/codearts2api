@@ -43,6 +43,27 @@ export interface ParallelChannelUi {
     | "dshIdentityRewrite"
     | "identityFirstLineFill"
     | "restrictedRequestBlock"
+    | "longPromptMode"
+    | "maxPromptChars"
+    | "maxPromptChunks"
+    | "pluginsMode"
+    | "useScratchProject"
+    | "resetChatPerRequest"
+    | "autoCleanStoragePercent"
+    | "maxAccountRetries"
+    | "queueWaitSeconds"
+    | "serializePerAccount"
+    | "generationTimeoutSeconds"
+    | "modelAliases"
+    | "capyToolsMode"
+    | "capyRealtimeEnabled"
+    | "capyAllowBash"
+    | "capyBashTimeoutSeconds"
+    | "capyTurnBehavior"
+    | "capyStall"
+    | "capyCompact"
+    | "capyPrewarm"
+    | "capySession"
   )[]
   /** 侧栏副标题 */
   railSub: string
@@ -369,7 +390,14 @@ export const PARALLEL_CHANNELS: Record<string, ParallelChannelUi> = {
     balance: "balance",
     balanceLabel: "积分",
     idLabel: "Meoo 用户 ID",
-    settings: ["rotate", "autoCheckin", "checkinHour", "keepaliveEnabled", "keepaliveRefreshSec", "requestTimeoutSeconds"],
+    settings: [
+      "rotate",
+      "autoCheckin",
+      "checkinHour",
+      "keepaliveEnabled",
+      "keepaliveRefreshSec",
+      "requestTimeoutSeconds",
+    ],
     railSub: "Meoo · 网页登录自动抓 Cookie / 设备码登录",
     accountHint:
       "支持浏览器网页登录自动抓取 Cookie（登录即到账每日积分，如 500 积分）、设备码授权登录与手动导入 Cookie / 个人 AK；账号操作栏可「补充 Cookie / 更新 Cookie」，仅更新登录态不新建账号。每日登录积分（签到）只认网页 Cookie，设备码登录的账号需补充 Cookie 后才能签到。",
@@ -377,6 +405,92 @@ export const PARALLEL_CHANNELS: Record<string, ParallelChannelUi> = {
       "模型目录为内置模型与上游 /models（项目 AK）的并集，默认别名（deepseek/qwen/glm 等写法）同时作为可请求入口暴露，统一以 meoo/<model> 前缀输出；5 分钟缓存，刷新失败保留上次成功目录。",
     settingsHint:
       "保存后立即生效。未开启轮换时固定使用当前账号；指定账号（设为当前）会自动停止轮换。每日自动签到按北京时间到点后调用每日登录奖励接口，已到账记为跳过，每账号每天最多累计一次。保活默认关闭，开启后按间隔刷新身份与积分。请求超时按秒计，默认 180 秒。",
+  },
+  capy: {
+    slug: "capy",
+    prefix: "capy",
+    title: "Capy",
+    short: "CY",
+    description:
+      "Capy 平行渠道：按 Capy 桌面端协议接入（Clerk 桌面登录 + 设备隧道 + realtime 早期流式 + 原生工具调用），浏览器弹窗登录 capy.ai 自动抓取 Clerk Cookie（也支持邮箱密码 / 邮箱验证码 / 粘贴 Clerk 凭据），可选 HTTP(S)/SOCKS5(5H) 渠道代理（请求、隧道、realtime、浏览器登录全走代理）；只转发 Capy 免费模型（/app/models 零价 + routing -ads 双源判定），tools 支持提示词级 envelope 与原生 tool_use 两种桥接，同时提供 OpenAI /v1/chat/completions 与 Anthropic /v1/messages 兼容接口，统一以 capy/ 前缀暴露。",
+    login: "credentials",
+    cookieLogin: true,
+    proxy: true,
+    loginHint:
+      "推荐点「网页登录」：服务端拉起独立浏览器窗口打开 capy.ai 登录页（邮箱密码 / 邮箱验证码 / Google 等均可），登录成功后自动抓取 Clerk Cookie、换取会话、签发 API Key、绑定并上线设备。也可在下方用注册邮箱 + 密码直接登录（Clerk 两步登录），或在「手动导入」粘贴 clientJwt / sessionId（或 capy2api -dump 输出的 JSON）。",
+    manualHint:
+      '{"clientJwt":"eyJ...","sessionId":"sess_...","orgId":"org_...","deviceId":"可选","deviceToken":"可选","apiKey":"可选"}；也支持 capy2api -dump：{"uid":"user_...","session_id":"sess_...","client_jwt":"eyJ...","org_ids":["org_..."]}',
+    checkin: false,
+    checkinState: "",
+    balance: "balance",
+    balanceLabel: "余额",
+    idLabel: "Capy 账号",
+    settings: [
+      "rotate",
+      "keepaliveEnabled",
+      "keepaliveRefreshSec",
+      "requestTimeoutSeconds",
+      "capyToolsMode",
+      "capyRealtimeEnabled",
+      "capyAllowBash",
+      "capyBashTimeoutSeconds",
+      "capyTurnBehavior",
+      "capyStall",
+      "capyCompact",
+      "capyPrewarm",
+      "capySession",
+    ],
+    railSub: "Capy · 浏览器登录",
+    accountHint:
+      "推荐用「网页登录」拉起独立 browser 窗口登录 capy.ai 并自动抓取 Clerk Cookie（弹窗保持打开可连续登录多个账号；也可对已有账号点「更新 Cookie」）；也支持邮箱密码 / 邮箱验证码与手动导入 Clerk 凭据（clientJwt + sessionId；仅 capy_ API Key 无法建线程）。登录后自动绑定一台由本服务托管的在线设备（设备隧道），对话时线程绑定该设备；多账号可指定当前或开启轮换。Capy 没有每日签到活动。",
+    modelHint:
+      "只转发免费模型：/app/models 里 pricing 为 0/0 的 Capy 免费模型 + /app/orgs/{org}/models/routing 里 ticked 的 -ads 广告支持免费模型的并集（按账号/地区动态发现），统一暴露为 capy/<模型 ID>；模型目录为空时对话会被 fail-closed 拒绝，请先点「刷新模型」。",
+    settingsHint:
+      "保存后立即生效。未开启轮换时固定使用当前账号；指定账号（设为当前）会自动停止轮换。保活默认开启：按间隔预热 Clerk 会话并刷新余额/模型目录，同时维持设备隧道在线。请求超时按秒计，默认 60 秒。工具桥接默认 envelope（提示词级 JSON envelope，模型稳定）；native 模式优先用原生 tool_use（realtime / 轮询捕获后映射到客户端工具），请求体也可传 tools_mode 逐请求覆盖。realtime 早期流式默认开启（失败自动回退公开 SSE / 轮询）。本地 bash 默认关闭：开启后 Capy agent 可通过设备隧道在本服务本机执行 bash（工作目录限制在 worktrees 内，输出截断 1 MiB，超时秒数可配），请仅在可信环境开启。续轮发送通道 send_via 默认 app（业务 API）；public 使用公开 API 发送消息（自动模式下被 401/403/404/405/429 拒绝时回退 app）。system 变化策略默认 rebuild（重建 jam）；append 把新 system 追加到旧 jam；ignore 忽略变化。首 token/失速超时默认 45 秒，连续轮询无新事件上限默认 24 次。compact 观察阈值默认 300000 token 仅告警，rotate 阈值默认 0（关闭）即超阈值自动新开 jam。预热 jam 默认 0（关闭）。terminalOnlyModels 默认 deepseek/（仅流式下发终态 message_user，跳过 provisional text-delta）。可在下方「代理」卡片启用 HTTP(S)/SOCKS5(5H) 渠道代理（同 KroWork 国际版）：启用后 Clerk 登录、业务 API、公开 SSE、设备隧道、realtime 与浏览器登录窗口全部走该代理，保存后会重建隧道使新出口立即生效。",
+  },
+  freecode: {
+    slug: "freecode",
+    prefix: "freecode",
+    title: "Freecode",
+    short: "FC",
+    description:
+      "Freecode（freecode.sh）平行渠道：网页登录自动抓取会话 Cookie（也支持粘贴 Cookie / cURL / Cookie-Editor JSON / 裸令牌），可选 HTTP(S)/SOCKS5(5H) 渠道代理；对话走 freecode.sh 云项目 + 事件流（REST 提交 + WebSocket 只收事件），工具调用通过 <<<RELAY>>> 纯文本中继桥接，超长上下文自动分片，统一以 freecode/ 前缀暴露。",
+    login: "browser",
+    cookieLogin: true,
+    proxy: true,
+    loginHint:
+      "推荐点「网页登录」：服务端拉起独立临时配置的浏览器窗口打开 freecode.sh，完成登录后会自动抓取 __Secure-freecode.session_token Cookie 并保存账号（弹窗保持打开可连续登录多个账号）。也可在「手动导入」粘贴 Cookie、cURL（bash / cmd）、Cookie-Editor 导出的 JSON 或裸会话令牌。",
+    manualHint: '{"cookie":"__Secure-freecode.session_token=…"} 或纯文本 Cookie / cURL / 裸令牌（每行一个）',
+    checkin: false,
+    checkinState: "",
+    balance: "usage",
+    balanceLabel: "日额度",
+    idLabel: "Freecode 账号",
+    settings: [
+      "rotate",
+      "keepaliveEnabled",
+      "keepaliveRefreshSec",
+      "requestTimeoutSeconds",
+      "generationTimeoutSeconds",
+      "longPromptMode",
+      "maxPromptChars",
+      "maxPromptChunks",
+      "pluginsMode",
+      "useScratchProject",
+      "resetChatPerRequest",
+      "autoCleanStoragePercent",
+      "maxAccountRetries",
+      "queueWaitSeconds",
+      "serializePerAccount",
+      "modelAliases",
+    ],
+    railSub: "Freecode · 网页登录 / Cookie",
+    accountHint:
+      "推荐用「网页登录」自动抓取会话 Cookie（弹窗保持打开可连续登录多个账号；也可对已有账号点「更新 Cookie」），或在「手动导入」粘贴 Cookie / cURL / Cookie-Editor JSON / 裸令牌。账号池可指定当前账号或开启轮换；刷新会读取今日用量比例、云项目时长、存储占用与会话到期时间，登录态失效会明确标记并冷却。Freecode 没有每日签到活动。",
+    modelHint:
+      "模型目录来自 freecode.sh /api/workspace/funded-models（含 free / gemini-neon / muse-ember / freecode-desktop 等，10 分钟缓存），统一暴露为 freecode/<model>；可在设置里配置「模型别名」把任意模型名（如 gpt-6.1-sol）映射到上游模型，`*` 作为未知模型兜底。每日首次对话会校验模型名并给出近似建议。",
+    settingsHint:
+      "保存后立即生效，逻辑与 freecode2api 对齐：同时支持 /v1/chat/completions 与 /v1/responses。未开启轮换时固定使用当前账号；指定账号（设为当前）会自动停止轮换。长文本模式：chunk=超过 16,000 字符自动按段落分片投喂（默认），truncate=保留头 55% + 尾 45% 截断，reject=直接返回 400。插件默认关闭（empty）；开启 default 会请求云端 chrome/debugging/react 插件。默认使用 scratch 项目且每请求新建子对话，避免上下文串话与忙碌冲突；关闭后复用暖项目与暖对话。模型别名每行一条「别名=上游模型」，内置 deepseek/deepseek-4.1-flash → free、muse → muse-ember，`*=free` 作为未知模型兜底。可在下方「代理」卡片启用 HTTP(S)/SOCKS5(5H) 渠道代理：启用后 REST、事件流与浏览器登录窗口全部走该代理；上游返回 vpn_blocked 时请配置住宅代理。保活默认开启（默认 6 小时）：按间隔校验登录态并吸收续期 Cookie、刷新额度与模型目录，存储占用超过阈值时自动清理 API 自有云项目。",
   },
 }
 
@@ -393,4 +507,6 @@ export const PARALLEL_CHANNEL_ORDER = [
   "codar",
   "atomcode",
   "meoo",
+  "capy",
+  "freecode",
 ] as const

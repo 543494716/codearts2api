@@ -185,7 +185,9 @@ function stableJson(value: unknown): string {
 }
 
 function requestFingerprint(path: string, payload: unknown): string {
-  return createHash("sha256").update(`${path}\n${stableJson(payload)}`).digest("hex")
+  return createHash("sha256")
+    .update(`${path}\n${stableJson(payload)}`)
+    .digest("hex")
 }
 
 function clampKeepaliveSec(value: unknown, fallback = DEFAULT_KEEPALIVE_SEC): number {
@@ -279,7 +281,8 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
     if (account === undefined) return "账号已删除"
     if (!account.enabled) return "账号已停用"
     if (account.status?.["restricted"] === true) {
-      const detail = typeof account.status["restrictedReason"] === "string" ? account.status["restrictedReason"].trim() : ""
+      const detail =
+        typeof account.status["restrictedReason"] === "string" ? account.status["restrictedReason"].trim() : ""
       return detail !== "" ? `账号受限（${detail}）` : "账号受限"
     }
     if (credsOf(account).token === "") return "账号缺少有效令牌"
@@ -703,7 +706,10 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
   }
 
   /** 从粘贴文本导入（可含多条 JWT，自动去重）。 */
-  async function importTokens(rawText: string, name = ""): Promise<{ imported: Record<string, any>[]; errors: string[] }> {
+  async function importTokens(
+    rawText: string,
+    name = "",
+  ): Promise<{ imported: Record<string, any>[]; errors: string[] }> {
     const secrets = extractSecrets(rawText)
     if (secrets.length === 0) throw fail("没有识别到 JWT 令牌（应为 eyJ…）", 400)
     const imported: Record<string, any>[] = []
@@ -849,7 +855,10 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
         supportsLocalImport: true,
         loginMethods: ["browser", "token", "local"],
         modelPrefixes: [`${CODAR_PREFIX}/`],
-        error: logged === 0 ? "尚未登录 Codar 账号，请点击「网页登录」在浏览器里登录，或粘贴 JWT 令牌 / 从本机 Codar 客户端导入" : "",
+        error:
+          logged === 0
+            ? "尚未登录 Codar 账号，请点击「网页登录」在浏览器里登录，或粘贴 JWT 令牌 / 从本机 Codar 客户端导入"
+            : "",
       }
     },
     settings() {
@@ -867,7 +876,8 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
       }
       if ("dshIdentityRewrite" in input) next["dshIdentityRewrite"] = bool(input["dshIdentityRewrite"], true)
       if ("identityFirstLineFill" in input) next["identityFirstLineFill"] = bool(input["identityFirstLineFill"], true)
-      if ("restrictedRequestBlock" in input) next["restrictedRequestBlock"] = bool(input["restrictedRequestBlock"], false)
+      if ("restrictedRequestBlock" in input)
+        next["restrictedRequestBlock"] = bool(input["restrictedRequestBlock"], false)
       store.state.settings = next
       store.touch()
       return settingsView()
@@ -1136,7 +1146,9 @@ export async function createCodar(options: { dataDir: string }): Promise<Paralle
   }
 
   function isRequestBlocked(fingerprint: string): boolean {
-    return settingsView()["restrictedRequestBlock"] && requestBlocklist().some((item) => item.fingerprint === fingerprint)
+    return (
+      settingsView()["restrictedRequestBlock"] && requestBlocklist().some((item) => item.fingerprint === fingerprint)
+    )
   }
 
   function blockRequest(fingerprint: string, model: string, reason: string): void {

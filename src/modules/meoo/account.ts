@@ -100,7 +100,13 @@ export async function identifyWithCookie(options: UpstreamOptions, cookie: strin
   })
   if (status === 401 || status === 403) throw new MeooCredentialError(`身份验证失败 HTTP ${status}`, status)
   const data = payload?.data
-  if (status !== 200 || data === null || typeof data !== "object" || typeof data.user_id !== "string" || data.user_id === "") {
+  if (
+    status !== 200 ||
+    data === null ||
+    typeof data !== "object" ||
+    typeof data.user_id !== "string" ||
+    data.user_id === ""
+  ) {
     throw new Error(`识别失败 HTTP ${status}`)
   }
   return identityOf(data)
@@ -112,7 +118,13 @@ export async function identifyWithPersonalAK(options: UpstreamOptions, personalA
   })
   if (status === 401 || status === 403) throw new MeooCredentialError(`身份验证失败 HTTP ${status}`, status)
   const data = payload?.data
-  if (status !== 200 || data === null || typeof data !== "object" || typeof data.user_id !== "string" || data.user_id === "") {
+  if (
+    status !== 200 ||
+    data === null ||
+    typeof data !== "object" ||
+    typeof data.user_id !== "string" ||
+    data.user_id === ""
+  ) {
     throw new Error(`识别失败 HTTP ${status}`)
   }
   return identityOf(data)
@@ -202,12 +214,9 @@ async function findReusableProject(
   if (userId === "") return null
   let list: ProjectListEntry[] = []
   try {
-    const { status, payload } = await requestJson(
-      options,
-      "GET",
-      "/open/v1/cli-compat/projects?page=1&page_size=20",
-      { headers: { authorization: `Bearer ${personalAK}`, "x-meoo-client": "cli" } },
-    )
+    const { status, payload } = await requestJson(options, "GET", "/open/v1/cli-compat/projects?page=1&page_size=20", {
+      headers: { authorization: `Bearer ${personalAK}`, "x-meoo-client": "cli" },
+    })
     if (status === 200 && Array.isArray(payload?.data?.list)) list = payload.data.list as ProjectListEntry[]
   } catch {
     return null
@@ -231,7 +240,12 @@ async function findReusableProject(
         { headers: { authorization: `Bearer ${personalAK}`, "x-meoo-client": "cli" } },
       )
       const data = payload?.data
-      if (status === 200 && data?.enabled === true && typeof data.meooProjectApiKey === "string" && data.meooProjectApiKey !== "") {
+      if (
+        status === 200 &&
+        data?.enabled === true &&
+        typeof data.meooProjectApiKey === "string" &&
+        data.meooProjectApiKey !== ""
+      ) {
         return { projectId: urlId, projectAK: data.meooProjectApiKey }
       }
     } catch {
@@ -430,4 +444,3 @@ export async function onboardProject(
 export function looksLikePersonalAK(value: string): boolean {
   return value.trim().startsWith(MEOO_PERSONAL_AK_PREFIX)
 }
-

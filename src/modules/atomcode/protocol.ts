@@ -30,10 +30,7 @@ export const MASTER_KEY_HEX = "e97250f05303162c8ecd68c688b2f55c1d81e508d243d8846
 /** 允许携带令牌的服务域名（OAuth / CodingPlan）。 */
 export const TRUSTED_SERVICE_DOMAINS = ["atomgit.com", "gitcode.com"]
 /** 模型目录里 `base_url` 允许指向的网关 origin。 */
-export const TRUSTED_MODEL_ORIGINS = [
-  new URL(GATEWAY_BASE_URL).origin,
-  new URL("https://api-ai.gitcode.com/v1").origin,
-]
+export const TRUSTED_MODEL_ORIGINS = [new URL(GATEWAY_BASE_URL).origin, new URL("https://api-ai.gitcode.com/v1").origin]
 
 /** 凭据（加密落盘，AAD 为 `atomcode:<账号id>`）。 */
 export interface AtomCodeCreds {
@@ -132,7 +129,11 @@ export function errorText(payload: any): string {
  */
 export function trustedURL(
   value: unknown,
-  { domains = [], allowSearch = false, allowHash = false }: { domains?: string[]; allowSearch?: boolean; allowHash?: boolean } = {},
+  {
+    domains = [],
+    allowSearch = false,
+    allowHash = false,
+  }: { domains?: string[]; allowSearch?: boolean; allowHash?: boolean } = {},
 ): string | undefined {
   if (typeof value !== "string" || !value.trim()) return undefined
   let url: URL
@@ -153,7 +154,11 @@ export function trustedURL(
 /** 服务端点选项校验；不通过时回退 fallback 并通知 onReject。 */
 export function trustedServiceURL(
   value: unknown,
-  { fallback, domains = TRUSTED_SERVICE_DOMAINS, onReject }: { fallback: string; domains?: string[]; onReject?: (rejected: string) => void },
+  {
+    fallback,
+    domains = TRUSTED_SERVICE_DOMAINS,
+    onReject,
+  }: { fallback: string; domains?: string[]; onReject?: (rejected: string) => void },
 ): string {
   const accepted = trustedURL(value, { domains })
   if (accepted) return accepted

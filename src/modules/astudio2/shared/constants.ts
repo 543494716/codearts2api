@@ -11,7 +11,8 @@ export const MODELS_BASE = "https://astronstudio-api-volces-prod.xf-yun.com/api/
 /** 桌面端实际使用的模型网关（OpenAI Responses 协议，`/responses`）。 */
 export const MODEL_GATEWAY_BASE = "https://astronstudio-api-volces-prod.xf-yun.com/model-gateway/v1"
 /** 额度中心迁移接口：每个模型凭据首次推理前调用一次（幂等）。 */
-export const BILLING_MIGRATION_URL = "https://astronstudio-api-volces-prod.xf-yun.com/billing-migration/api/migration/start"
+export const BILLING_MIGRATION_URL =
+  "https://astronstudio-api-volces-prod.xf-yun.com/billing-migration/api/migration/start"
 export const WORKSPACE_BASE = "https://agent.xfyun.cn/xingchen-studio"
 // 对齐最新桌面端（2026-12-11 实测 3.7.3；见 Johorion/magpie-astudio-full 与 magpie-providers-hub）：
 // 网关按 clientVersion/studioVersion 决定下发哪些权益与模型，官方客户端身份头缺失容易被

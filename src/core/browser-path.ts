@@ -131,16 +131,9 @@ export function registryAppPath(exeName: string, platform: NodeJS.Platform = pro
  * ⚠️ `appPath` 不传时就**不**查注册表（纯字符串计算），方便单测；`findBrowserExecutable`
  * 会传入默认实现。
  */
-export function windowsBrowserCandidates(
-  env: NodeJS.ProcessEnv = process.env,
-  appPath?: AppPathResolver,
-): string[] {
+export function windowsBrowserCandidates(env: NodeJS.ProcessEnv = process.env, appPath?: AppPathResolver): string[] {
   const programFiles = collectEnvDirs(env, ["PROGRAMFILES", "ProgramFiles"])
-  const programFiles64 = [
-    "C:\\Program Files",
-    ...collectEnvDirs(env, ["ProgramW6432"]),
-    ...programFiles,
-  ]
+  const programFiles64 = ["C:\\Program Files", ...collectEnvDirs(env, ["ProgramW6432"]), ...programFiles]
   const programFilesX86 = [
     "C:\\Program Files (x86)",
     ...collectEnvDirs(env, ["PROGRAMFILES(X86)", "ProgramFiles(x86)"]),

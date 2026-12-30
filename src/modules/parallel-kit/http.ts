@@ -67,22 +67,22 @@ export const CONTEXT_WINDOW_EXCEEDED_CODE = "CONTEXT_WINDOW_EXCEEDED"
 
 /** Structured provider code / phrase explicitly naming a context bound being exceeded. */
 const STRUCTURED_CONTEXT_OVERFLOW = new RegExp(
-  String.raw `(?:^|[^a-z0-9])context[\s_-](?:length|window)[\s_-]` +
-    String.raw `(?:exceed(?:ed|s)?|overflow(?:ed)?|limit[\s_-]exceeded)(?:$|[^a-z0-9])`,
+  String.raw`(?:^|[^a-z0-9])context[\s_-](?:length|window)[\s_-]` +
+    String.raw`(?:exceed(?:ed|s)?|overflow(?:ed)?|limit[\s_-]exceeded)(?:$|[^a-z0-9])`,
   "i",
 )
 /** Request-size wording that ties "too large" directly to model context capacity. */
 const TOO_LARGE_FOR_CONTEXT = new RegExp(
-  String.raw `\b(?:request|prompt|input|messages?)\s+(?:is\s+|are\s+)?` +
-    String.raw `too\s+(?:large|long)\s+for\s+(?:(?:this|the)\s+)?` +
-    String.raw `(?:model(?:'s)?\s+)?context(?:\s+window)?\b`,
+  String.raw`\b(?:request|prompt|input|messages?)\s+(?:is\s+|are\s+)?` +
+    String.raw`too\s+(?:large|long)\s+for\s+(?:(?:this|the)\s+)?` +
+    String.raw`(?:model(?:'s)?\s+)?context(?:\s+window)?\b`,
   "i",
 )
 /** "Exceeds" wording is safe only when its object is explicitly the model context. */
 const EXCEEDS_MODEL_CONTEXT = new RegExp(
-  String.raw `\b(?:input|prompt|request|messages?)\b.{0,40}` +
-    String.raw `\b(?:exceed(?:s|ed)?|overflows?|is\s+larger\s+than)\b.{0,40}` +
-    String.raw `\b(?:the\s+)?(?:model(?:'s)?\s+)?context(?:\s+(?:length|window))?\b`,
+  String.raw`\b(?:input|prompt|request|messages?)\b.{0,40}` +
+    String.raw`\b(?:exceed(?:s|ed)?|overflows?|is\s+larger\s+than)\b.{0,40}` +
+    String.raw`\b(?:the\s+)?(?:model(?:'s)?\s+)?context(?:\s+(?:length|window))?\b`,
   "i",
 )
 
@@ -125,8 +125,7 @@ export function contextWindowErrorBody(status: number, payload: any): Record<str
     payload?.errorMsg ??
     payload?.error_description ??
     (typeof payload?.error === "string" ? payload.error : "")
-  const message =
-    typeof raw === "string" && raw.trim() !== "" ? raw : "上下文超出模型窗口，请压缩对话后重试"
+  const message = typeof raw === "string" && raw.trim() !== "" ? raw : "上下文超出模型窗口，请压缩对话后重试"
   return {
     error: { message, type: "invalid_request_error", code: CONTEXT_WINDOW_EXCEEDED_CODE },
   }
@@ -137,11 +136,7 @@ export function contextWindowErrorBody(status: number, payload: any): Record<str
  * 措辞命中上下文超限时把 `code` 升级为 `CONTEXT_WINDOW_EXCEEDED`（让 agent 触发
  * 自动压缩重试），其余沿用传入的 `code`。
  */
-export function channelErrorBody(
-  status: number,
-  message: string,
-  code = "upstream_error",
-): Record<string, unknown> {
+export function channelErrorBody(status: number, message: string, code = "upstream_error"): Record<string, unknown> {
   const classified = contextWindowErrorBody(status, message)
   if (classified) return classified
   return { error: { message, type: code, code } }

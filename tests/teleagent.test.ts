@@ -62,7 +62,17 @@ test("TeleAgent 协议：canonicalModel / JWT / 设备指纹 / 会话隔离", ()
 test("TeleAgent 协议：两步 HMAC 签名头", async () => {
   const device = deviceIdentity("acc-123")
   const body = JSON.stringify({ model: "chat-pro", messages: [] })
-  const headers = signedHeaders(FAKE_TOKEN, device.deviceId, device.installId, "3.3.0-rc.3", "POST", CHAT_PATH, body, 1_700_000_000, "nonce-1")
+  const headers = signedHeaders(
+    FAKE_TOKEN,
+    device.deviceId,
+    device.installId,
+    "3.3.0-rc.3",
+    "POST",
+    CHAT_PATH,
+    body,
+    1_700_000_000,
+    "nonce-1",
+  )
   assert.equal(headers["X-Token"], FAKE_TOKEN)
   assert.equal(headers["X-Route-Target"], "ops-gateway")
   assert.equal(headers["X-SuperAgent-Sign-Version"], "v1")
@@ -80,7 +90,13 @@ test("TeleAgent 协议：两步 HMAC 签名头", async () => {
 
 test("TeleAgent 请求体白名单与默认字段", () => {
   const clean = sanitizeBody(
-    { model: "chat-pro", messages: [{ role: "user", content: "hi" }], nope: 1, max_completion_tokens: 99999, stream: true },
+    {
+      model: "chat-pro",
+      messages: [{ role: "user", content: "hi" }],
+      nope: 1,
+      max_completion_tokens: 99999,
+      stream: true,
+    },
     "high",
     65536,
   )
@@ -92,7 +108,10 @@ test("TeleAgent 请求体白名单与默认字段", () => {
   assert.equal(clean.tool_stream, true)
   assert.deepEqual(clean.stream_options, { include_usage: true })
   assert.equal(BUILTIN_GATEWAY_KEY.startsWith("sk-"), true)
-  assert.equal(MODELS.some((m) => m.id === "chat-pro"), true)
+  assert.equal(
+    MODELS.some((m) => m.id === "chat-pro"),
+    true,
+  )
 })
 
 test("TeleAgent 渠道：自包含设置、模型目录、导入导出与未登录对话", async () => {

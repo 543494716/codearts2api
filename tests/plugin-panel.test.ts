@@ -91,10 +91,7 @@ describe("loadPluginPanel 的 ctx.locale 桩", () => {
     const url = mockBundle("inject-props-plugin", {
       apply(ctx: any) {
         const t = ctx.locale.bind("demo")
-        ctx.slots.register(
-          { name: "settings.section", locale: "demo", inject: () => ({ t, extra: 42 }) },
-          Panel,
-        )
+        ctx.slots.register({ name: "settings.section", locale: "demo", inject: () => ({ t, extra: 42 }) }, Panel)
       },
     })
 

@@ -65,14 +65,30 @@ test("catpaw shape：system/developer 拆出，工具调用与结果成对校验
       ]),
     RequestError,
   )
-  assert.throws(() => prepareMessages([{ role: "system", content: "x" }, { role: "user", content: [] }]), RequestError)
+  assert.throws(
+    () =>
+      prepareMessages([
+        { role: "system", content: "x" },
+        { role: "user", content: [] },
+      ]),
+    RequestError,
+  )
 })
 
 test("catpaw shape：tool_choice 与工具配置校验", () => {
   assert.deepEqual(toolChoiceOf("auto"), { kind: "auto" })
   assert.deepEqual(toolChoiceOf({ type: "function", function: { name: "f" } }), { kind: "function", name: "f" })
   const built = buildToolConfigs(
-    [{ type: "function", function: { name: "search", description: "搜", parameters: { type: "object", properties: { q: { type: "string" } } } } }],
+    [
+      {
+        type: "function",
+        function: {
+          name: "search",
+          description: "搜",
+          parameters: { type: "object", properties: { q: { type: "string" } } },
+        },
+      },
+    ],
     { type: "function", function: { name: "search" } },
   )
   assert.equal(built.configs.length, 1)
@@ -82,7 +98,12 @@ test("catpaw shape：tool_choice 与工具配置校验", () => {
   assert.throws(
     () =>
       buildToolConfigs(
-        [{ type: "function", function: { name: "bad", parameters: { type: "object", properties: { constructor: { type: "string" } } } } }],
+        [
+          {
+            type: "function",
+            function: { name: "bad", parameters: { type: "object", properties: { constructor: { type: "string" } } } },
+          },
+        ],
         "auto",
       ),
     RequestError,
@@ -147,7 +168,13 @@ test("catpaw 对话：新会话走 round → event → turn，并解析 SSE 增�
   const deltas: string[] = []
   const outcome = await converse(
     client,
-    { messages: [{ role: "system", content: "sys" }, { role: "user", content: "你好" }], model: "longcat-2.0" },
+    {
+      messages: [
+        { role: "system", content: "sys" },
+        { role: "user", content: "你好" },
+      ],
+      model: "longcat-2.0",
+    },
     registry,
     "acc-1",
     "uid-1",
@@ -197,9 +224,7 @@ test("catpaw 对话：会话续接只发新增消息；工具结果续接直接�
             },
           },
         ])
-      return sseResponse([
-        { message: { content: [{ type: "text", text: "北京晴" }], finished: true } },
-      ])
+      return sseResponse([{ message: { content: [{ type: "text", text: "北京晴" }], finished: true } }])
     }
     return { text: JSON.stringify({ code: 0 }) }
   })
@@ -207,7 +232,11 @@ test("catpaw 对话：会话续接只发新增消息；工具结果续接直接�
   const tools = [
     {
       type: "function",
-      function: { name: "weather", description: "天气", parameters: { type: "object", properties: { city: { type: "string" } } } },
+      function: {
+        name: "weather",
+        description: "天气",
+        parameters: { type: "object", properties: { city: { type: "string" } } },
+      },
     },
   ]
   const first = await converse(
@@ -357,7 +386,10 @@ test("catpaw 渠道：导入导出、模型列表与管理接口", async () => {
     assert.equal(exported.accounts.length, 1)
     assert.equal(exported.accounts[0].token, "tok-1")
 
-    const replaced = channel.importBundle({ accounts: [{ token: "tok-2", uid: "u-2", accountName: "bob", name: "B" }] }, "replace")
+    const replaced = channel.importBundle(
+      { accounts: [{ token: "tok-2", uid: "u-2", accountName: "bob", name: "B" }] },
+      "replace",
+    )
     assert.equal(replaced.imported, 1)
     const afterReplace = channel.exportBundle() as any
     assert.equal(afterReplace.accounts.length, 1)

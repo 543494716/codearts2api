@@ -142,12 +142,7 @@ export default function QrLoginTab({ onDone }: { onDone: () => void }) {
           ))}
         </div>
       ) : null}
-      <button
-        type="button"
-        className="c2a-btn"
-        onClick={() => void start()}
-        disabled={busy || phase === "loading"}
-      >
+      <button type="button" className="c2a-btn" onClick={() => void start()} disabled={busy || phase === "loading"}>
         {phase === "qrcode" ? "刷新二维码" : "重新获取二维码"}
       </button>
     </div>
